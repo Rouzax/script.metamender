@@ -232,7 +232,7 @@ def test_build_properties_episode():
     assert "tagline" not in props
 
 
-def test_get_all_items_ids_only_asks_for_the_file_only(kodi_stubs):
+def test_get_all_items_ids_only_asks_for_the_file_and_ids(kodi_stubs):
     response = {
         "result": {
             "movies": [{"movieid": 1, "label": "Air"}],
@@ -245,7 +245,7 @@ def test_get_all_items_ids_only_asks_for_the_file_only(kodi_stubs):
     items = get_all_items(MOVIE, ids_only=True)
     assert items == [{"movieid": 1, "label": "Air"}]
     payload = json.loads(kodi_stubs["xbmc"].executeJSONRPC.call_args[0][0])
-    assert payload["params"]["properties"] == ["file"]
+    assert payload["params"]["properties"] == ["file", "uniqueid"]
 
 
 def test_get_all_items_ids_only_season_asks_for_no_properties(kodi_stubs):
@@ -627,3 +627,11 @@ def test_get_item_by_id_still_warns_on_a_missing_id(kodi_stubs):
     with patch("resources.lib.data.kodi.log") as log:
         assert get_item_by_id(MOVIE, 405) is None
     assert log.warning.call_args.kwargs["event"] == "kodi.query"
+
+
+def test_get_all_items_ids_only_episodes_carry_their_numbers(kodi_stubs):
+    response = {"result": {"episodes": [], "limits": {"start": 0, "end": 0, "total": 0}}}
+    kodi_stubs["xbmc"].executeJSONRPC = MagicMock(return_value=json.dumps(response))
+    get_all_items(EPISODE, ids_only=True)
+    payload = json.loads(kodi_stubs["xbmc"].executeJSONRPC.call_args[0][0])
+    assert payload["params"]["properties"] == ["file", "season", "episode"]

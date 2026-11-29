@@ -27,6 +27,7 @@ Logging:
           reason="gone": the media is missing from a folder that lists other
           entries;
           reason="no_fields": its library has nothing switched on;
+          reason="no_ids": no id a provider can be asked with, none found;
           reason="providers_down": every provider its library needs is
           disabled while another library's still work; scan.complete
           counts these)
@@ -315,6 +316,9 @@ def _make_stats() -> dict[str, Any]:
         "unmatched": 0,
         # Second Kodi entries for a file whose other entry holds the row.
         "duplicate": 0,
+        # Items with no id a provider could be asked with, and none found:
+        # Update now says there is nothing to look up.
+        "no_ids": 0,
         # Fields left unchecked because a provider failed transiently, plus
         # items skipped while an id lookup, or Kodi's answer about the item a
         # tracker row records, was missing: Update now tells "could not
@@ -1457,6 +1461,24 @@ def _season_items(
     return items
 
 
+def _entry_key(listed_item: dict[str, Any], media_type: MediaType) -> tuple[str, str] | None:
+    """What makes two listed entries one item to the item loop: the file and
+    the tracker identity (an episode's numbers, a movie's or show's TMDB or
+    IMDb id). None when the listing cannot tell: no file, or a movie or show
+    without either id, whose identity needs its title and date."""
+    file_path = str(listed_item.get("file") or "")
+    if not file_path:
+        return None
+    if media_type.name == "episode":
+        if listed_item.get("season") is None or listed_item.get("episode") is None:
+            return None
+        return file_path, "S{}E{}".format(listed_item["season"], listed_item["episode"])
+    uid = listed_item.get("uniqueid") or {}
+    if not (uid.get("tmdb") or uid.get("themoviedb") or uid.get("imdb")):
+        return None
+    return file_path, compute_identity(listed_item, media_type)
+
+
 def _new_items(
     tracker: TrackerDB, media_type: MediaType, art: bool,
     libraries: LibraryConfig, stats: dict[str, Any],
@@ -1469,19 +1491,43 @@ def _new_items(
     excluded in ``stats`` here, before its details call: it never gets a
     tracker row, so every library-event scan would fetch it again. Items
     dropped here get their last_seen from the next full scan. An item in no
-    library is fetched and counted by the item loop, as on a full scan."""
+    library is fetched and counted by the item loop, as on a full scan.
+
+    A second entry Kodi lists for the file and identity of a known, still
+    listed id is skipped as ``duplicate`` before its details call too (after
+    the exclusion check, in the item loop's order): the item loop would skip
+    it anyway, so fetching it on every library update is waste. The
+    episodes of a multi-episode file share the file but not the numbers, and
+    a movie scraped twice under different ids is two items, so both are
+    still fetched; so is a re-added item, whose old id is no longer listed."""
     known = tracker.known_kodi_ids(media_type.name)
     listed = kodi.get_all_items(media_type, ids_only=True)
+    id_field = media_type.kodi_id_field
+    kept_by_entry: dict[tuple[str, str], Any] = {}
+    for it in listed:
+        key = _entry_key(it, media_type)
+        if key is not None and it.get(id_field) in known:
+            kept_by_entry[key] = it.get(id_field)
     fresh: list[Any] = []
     excluded = 0
     for listed_item in listed:
-        kodi_id = listed_item.get(media_type.kodi_id_field)
+        kodi_id = listed_item.get(id_field)
         if kodi_id in known:
             continue
         file_path = listed_item.get("file") or ""
         if (libraries.for_file(file_path) is not None
                 and libraries.included_for(file_path) is None):
             excluded += 1
+            continue
+        key = _entry_key(listed_item, media_type)
+        if key is not None and key in kept_by_entry:
+            log.debug(
+                "Second Kodi entry for a tracked file, skipped",
+                event="scan.duplicate_file", kodi_id=kodi_id,
+                kept_kodi_id=kept_by_entry[key],
+            )
+            stats["skipped"] += 1
+            stats["duplicate"] += 1
             continue
         fresh.append(kodi_id)
     stats["skipped"] += excluded
@@ -1918,10 +1964,11 @@ def run_scan(
         if not any(kodi_ids) and media_type.name != "episode":
             log.debug(
                 "Skipping item without external IDs",
-                event="scan.skip",
+                event="scan.skip", reason="no_ids",
                 title=title,
             )
             stats["skipped"] += 1
+            stats["no_ids"] += 1
             continue
         tmdb_id, imdb_id, tvdb_id, _unknown = kodi_ids
 
@@ -2089,7 +2136,8 @@ def run_scan(
                 nfo_kind = "tvshow" if media_type is SEASON else media_type.name
                 state = nfo_state(nfo_kind, item.get("file", ""))
             if (state == UNREACHABLE and media_type is not SET
-                    and media_gone(item.get("file", ""))):
+                    and media_gone(item.get("file", ""),
+                                   root=libraries.root_for(item.get("file", "")))):
                 # The parent folder lists other entries, so this item was
                 # deleted or moved, not stranded behind an offline share.
                 log.debug(
@@ -2142,14 +2190,16 @@ def run_scan(
         if not ids.any():
             log.debug(
                 "Item has no usable ID, skipping",
-                event="scan.skip", title=title, media_type=media_type.name,
-                tvdb_transient=ids.tvdb_transient,
+                event="scan.skip", reason="no_ids", title=title,
+                media_type=media_type.name, tvdb_transient=ids.tvdb_transient,
             )
             _finish_lookups(ctx, identity, ids, today)
             tracker.mark_cycle_processed(media_type.name, identity)
             stats["skipped"] += 1
             if ids.tvdb_transient or ids.tmdb_transient:
                 stats["transient"] += 1
+            else:
+                stats["no_ids"] += 1
             continue
 
         log.debug(
@@ -2453,6 +2503,7 @@ def run_scan(
         excluded=stats["excluded"],
         unmatched=stats["unmatched"],
         duplicate=stats["duplicate"],
+        no_ids=stats["no_ids"],
         unknown_ids_accepted=shared.counts["unknown_ids_accepted"],
         episodes_found_by_tvdb=shared.counts["episodes_found_by_tvdb"],
         disabled=breaker.disabled(),

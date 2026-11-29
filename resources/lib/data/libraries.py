@@ -97,13 +97,22 @@ class LibraryConfig:
 
     def for_file(self, file_path: str) -> Optional[Library]:
         """The library whose folder is the longest prefix of file_path."""
+        return self._match(file_path)[0]
+
+    def root_for(self, file_path: str) -> str:
+        """The library folder file_path lies in (the longest prefix, one
+        folder of a multi-folder source), or "" outside every library."""
+        return self._match(file_path)[1]
+
+    def _match(self, file_path: str) -> tuple[Optional[Library], str]:
         best: Optional[Library] = None
-        best_len = -1
+        best_folder = ""
         for lib in self.libraries:
             for folder in source_paths(lib.path):
-                if _path_matches(file_path, folder) and len(folder) > best_len:
-                    best, best_len = lib, len(folder)
-        return best
+                if (_path_matches(file_path, folder)
+                        and (best is None or len(folder) > len(best_folder))):
+                    best, best_folder = lib, folder
+        return best, best_folder
 
     def folder_settings(self, file_path: str, lib: Library) -> tuple[bool, str, str]:
         """(included here, language, fallback language) for a file in lib. A

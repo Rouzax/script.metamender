@@ -252,16 +252,47 @@ def test_media_gone_when_the_whole_movie_folder_is_deleted(vfs, tmp_path):
     assert nfo.media_gone(missing) is True
 
 
-def test_not_gone_when_grandparent_is_empty_or_missing(vfs, tmp_path):
+def test_not_gone_when_first_existing_folder_is_empty_or_all_are_missing(vfs, tmp_path):
     (tmp_path / "Empty").mkdir()
     assert nfo.media_gone(str(tmp_path / "Empty" / "Film" / "Film.mkv")) is False
-    assert nfo.media_gone(str(tmp_path / "Offline" / "Film" / "Film.mkv")) is False
+    offline = tmp_path / "Offline" / "Movies" / "Film" / "Film.mkv"
+    assert nfo.media_gone(str(offline)) is False
 
 
-def test_gone_check_goes_up_one_level_only(vfs, tmp_path):
+def test_gone_check_goes_up_three_folders_only(vfs, tmp_path):
     vfs("Movies", "Other.mkv")
-    deep = str(tmp_path / "Movies" / "A" / "B" / "Film.mkv")
-    assert nfo.media_gone(deep) is False
+    assert nfo.media_gone(str(tmp_path / "Movies" / "A" / "B" / "Film.mkv")) is True
+    assert nfo.media_gone(str(tmp_path / "Movies" / "A" / "B" / "C" / "Film.mkv")) is False
+
+
+def test_gone_check_never_climbs_above_the_library_folder(vfs, tmp_path):
+    # An ejected drive: macOS removes /Volumes/Drive while /Volumes still
+    # lists the system disk. Bounded by the library folder, the movie is
+    # unreachable, not gone.
+    vfs("Volumes", "Macintosh HD", "x")
+    root = str(tmp_path / "Volumes" / "Drive") + os.sep
+    film = str(tmp_path / "Volumes" / "Drive" / "Film (2020)" / "Film.mkv")
+    assert nfo.media_gone(film, root=root) is False
+    assert nfo.media_gone(str(tmp_path / "Volumes" / "Drive" / "Film.mkv"), root=root) is False
+    # Without a library folder the climb is not bounded by one.
+    assert nfo.media_gone(film) is True
+
+
+def test_gone_check_inside_the_library_folder(vfs, tmp_path):
+    vfs("TV", "Other Show", "e.mkv")
+    root = str(tmp_path / "TV") + os.sep
+    episode = str(tmp_path / "TV" / "Show" / "Season 1" / "e.mkv")
+    assert nfo.media_gone(episode, root=root) is True
+
+
+def test_media_gone_for_an_episode_of_a_deleted_show(vfs, tmp_path):
+    vfs("TV", "Other Show", "e.mkv")
+    assert nfo.media_gone(str(tmp_path / "TV" / "Show" / "Season 1" / "e.mkv")) is True
+
+
+def test_not_gone_when_first_existing_folder_is_empty_three_up(vfs, tmp_path):
+    (tmp_path / "Empty").mkdir()
+    assert nfo.media_gone(str(tmp_path / "Empty" / "Show" / "Season 1" / "e.mkv")) is False
 
 
 def test_not_gone_on_vfs_error_at_grandparent(vfs, kodi_stubs, tmp_path):
@@ -285,6 +316,7 @@ def test_not_gone_when_grandparent_is_a_bare_smb_host(vfs, kodi_stubs):
     x.listdir.side_effect = lambda path: (["other"], [])
     assert nfo.media_gone("smb://server/share/film.mkv") is False
     assert nfo.media_gone("smb://server:445/share/film.mkv") is False
+    assert nfo.media_gone("smb://server/share/Show/Season 1/e.mkv") is False
 
 
 def test_not_gone_when_grandparent_is_root(vfs, kodi_stubs):
@@ -295,6 +327,7 @@ def test_not_gone_when_grandparent_is_root(vfs, kodi_stubs):
     assert nfo.media_gone("/share/Film/film.mkv") is False
     assert nfo.media_gone("C:\\Movies\\film.mkv") is False
     assert nfo.media_gone("C:\\Movies\\Film\\film.mkv") is False
+    assert nfo.media_gone("/share/Show/Season 1/e.mkv") is False
 
 
 def test_not_gone_without_a_path():

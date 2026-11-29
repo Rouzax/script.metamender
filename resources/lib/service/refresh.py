@@ -137,6 +137,11 @@ class RefreshProgress:
         self.show_updated = False
         self.show_unchecked = False
         self.duplicate = False
+        # Episodes skipped for having no id, and whether the show's own
+        # record (or season poster) reached a site: with no id anywhere the
+        # toast says there is nothing to look up.
+        self.no_ids = 0
+        self.show_looked_up = False
         self.current = ""
         self._started = 0.0
         self._stop = False
@@ -163,6 +168,8 @@ class RefreshProgress:
         with self._lock:
             self.duplicate = self.duplicate or grew("duplicate")
             if not counted:
+                self.show_looked_up = self.show_looked_up or any(
+                    grew(k) for k in ("processed", "updated", "transient", "unreachable"))
                 self.show_updated = self.show_updated or grew("updated")
                 self.show_unchecked = not self.show_updated and (
                     self.show_unchecked or grew("transient") or grew("unreachable"))
@@ -174,6 +181,8 @@ class RefreshProgress:
                 self.unchecked += 1
             else:
                 self.unchanged += 1
+                if grew("no_ids"):
+                    self.no_ids += 1
 
     def request_stop(self) -> None:
         with self._lock:
@@ -211,6 +220,8 @@ class RefreshProgress:
                 return lang(32350).format(title)
             if self.unchecked or self.show_unchecked:
                 return lang(32353).format(title)
+            if self.done and self.no_ids == self.done and not self.show_looked_up:
+                return lang(32790).format(title)  # Nothing to look up for {}
             if self.duplicate:
                 return lang(32788).format(title)  # Kodi lists {} twice
             return lang(32351).format(title)

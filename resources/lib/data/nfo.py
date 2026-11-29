@@ -210,30 +210,51 @@ def _is_host_or_root(folder: str) -> bool:
     return bool(_HOST_OR_ROOT.match(folder.rstrip("/\\")) or not folder.strip("/\\"))
 
 
-def media_gone(file_path: str) -> bool:
+# How many folders media_gone looks at, starting with the media's own: a
+# deleted show's episode sits in <library>/<Show>/<Season>/, so three
+# reach the library folder.
+_GONE_MAX_LEVELS = 3
+
+
+def _within(folder: str, root: str) -> bool:
+    """Whether folder is root or lies under it, on a path boundary."""
+    f, r = folder.rstrip("/\\"), root.rstrip("/\\")
+    return f == r or (f.startswith(r) and f[len(r):len(r) + 1] in ("/", "\\"))
+
+
+def media_gone(file_path: str, root: str = "") -> bool:
     """The media (or show folder) is missing while a folder above it is
     readable and holds other entries.
 
     That is a deleted or moved item, not an offline share: an unmounted mount
     point is an empty folder, and a dropped share fails the call. The folder
-    checked is the media's parent or, when that parent is gone too (a movie
-    whose whole folder was deleted), the parent's parent; no higher, and never
-    a share host or filesystem root. Any VFS error answers False, so the
-    caller keeps treating the item as unreachable.
+    checked is the first one that exists, going up from the media's own
+    folder while each is missing (a movie whose folder was deleted, a deleted
+    show's season folder), at most ``_GONE_MAX_LEVELS`` folders and never a
+    share host or filesystem root. With ``root`` (the item's library folder)
+    it never goes above that folder: an ejected drive's mount point is
+    removed while the folder holding it (/Volumes, /media/<user>, /storage)
+    still lists other drives. Any VFS error answers False, so the caller
+    keeps treating the item as unreachable.
     """
     try:
         media = _first_media_path(file_path) if file_path else ""
         if not media or _exists(media):
             return False
-        parent = _split(media)[0]
-        if not parent:
+        folder = _split(media)[0]
+        if not folder:
             return False
-        if not _exists(_as_folder(parent)):
-            parent = _split(parent)[0]
-            if (not parent or _is_host_or_root(parent)
-                    or not _exists(_as_folder(parent))):
+        for level in range(_GONE_MAX_LEVELS):
+            if level and (not folder or _is_host_or_root(folder)):
                 return False
-        dirs, files = xbmcvfs.listdir(_as_folder(parent))
+            if root and not _within(folder, root):
+                return False
+            if _exists(_as_folder(folder)):
+                break
+            folder = _split(folder)[0]
+        else:
+            return False
+        dirs, files = xbmcvfs.listdir(_as_folder(folder))
         return bool(dirs or files)
     except Exception:
         log.exception("Could not check for a gone folder", event="nfo.gone_check_failed",

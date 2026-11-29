@@ -1,6 +1,51 @@
 MetaMender Changelog
 ====================
 
+v1.3.3 (unreleased)
+-------------------
+Improvements:
+  - Update now on an item without a TMDB, TheTVDB or IMDb id, for which
+    none could be found, says "Nothing to look up" instead of "No
+    changes"; on a show or season, when neither it nor any of its
+    episodes has one.
+  - The service start line in the log carries the add-on's version.
+
+Bug Fixes:
+  - A manual scan always starts from the beginning. It used to carry on
+    from a background scan that was interrupted, skipping every item
+    that scan had already done, so local art you had deleted from those
+    items was not filled until the weekly check.
+  - Episodes of a deleted show count as gone instead of unreachable at
+    every scan: the gone check now goes up to three folders above the
+    video file while each is missing, never above the item's library
+    folder (so an unplugged drive stays unreachable), a share host or a
+    filesystem root.
+  - The name of a set MetaMender merged because all its movies belong to
+    the collection (possibly a set you made) still marks a later set
+    under that name as a duplicate, but no longer lets that set become
+    the one MetaMender looks after (and renames) when its own set is
+    gone and the collection has other sets. Such names are kept apart
+    from TMDB's names in the tracker.
+  - Details, and Update now on the set, no longer call a duplicate set
+    "merged" when none of its movies would move (each was put there by
+    you, or its library does not have Movie sets ticked): it shows as
+    left alone.
+  - A scan after a library update no longer fetches the details of a
+    second Kodi entry for an item MetaMender already follows under
+    another entry (same file and same TMDB or IMDb id, or for an episode
+    the same numbers); it is counted as a duplicate straight away, or as
+    excluded in an excluded library, as a full scan counts it. The
+    episodes of a multi-episode file and a file scraped under another id
+    are still fetched.
+  - The IMDb ratings update logs outcome=error, not success, when
+    reading the loaded dataset fails at the end.
+
+Internal:
+  - requirements-dev.txt pins the test and lint tools (with the versions
+    Python 3.9 and 3.10 need), and requirements-dev.lock holds them and
+    their dependencies with hashes, for pip install --require-hashes.
+    Neither is in the add-on zip.
+
 v1.3.2 (2026-11-28)
 -------------------
 Improvements:

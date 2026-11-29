@@ -32,8 +32,13 @@ for it.
   answer (the item is then checked again on its normal schedule). When Kodi
   lists the item's video file twice and MetaMender updates the other entry,
   it says so instead of **No changes**: use Update now on that other entry.
+  An item without a TMDB, TheTVDB or IMDb id, for which none could be found,
+  gets **Nothing to look up** instead: add the id in Kodi (or fix the title
+  so the scraper finds it) and try again.
 - **A TV show** refreshes the show itself, its season posters and every
-  episode in it.
+  episode in it. When neither the show nor any of its episodes has an id
+  MetaMender can look up, it says **Nothing to look up**, as for a single
+  item.
 - **A season** refreshes its poster and every episode of that season.
 - **A movie set** refreshes the set itself (its name, plot and art), not its
   movies. First it merges the set's duplicates: movies of the set's TMDB
@@ -42,7 +47,9 @@ for it.
   merges it into the set MetaMender manages and refreshes that set. A
   notification says **Updated** when the set changed or a movie moved.
   For a set MetaMender leaves alone, nothing changes and the notification
-  says **MetaMender leaves this set alone; Details says why**: its
+  says **MetaMender leaves this set alone; Details says why**. That
+  includes a duplicate whose movies all stay (you put them there, or their
+  library does not have **Movie sets** ticked); its
   [Details window](details.md#a-set-metamender-leaves-alone) gives the
   reason.
 

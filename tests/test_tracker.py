@@ -1430,6 +1430,30 @@ def test_set_move_round_trip_and_lock(tmp_path):
     db.close()
 
 
+def test_merged_set_names_round_trip(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    db.add_merged_set_names("collection:1", [" My Mario ", "", "Super Mario"])
+    db.add_set_names("collection:1", ["SUPER MARIO"])
+    # Known names are both kinds; merged names leave out a name TMDB's
+    # (or MetaMender's) set_names also holds, so that one stays a target.
+    assert db.get_set_names("collection:1") == frozenset({"my mario", "super mario"})
+    assert db.get_merged_set_names("collection:1") == frozenset({"my mario"})
+    assert db.get_merged_set_names("collection:2") == frozenset()
+
+
+def test_prune_clears_merged_names(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    for identity, seen in (("collection:1", "2020-01-01"), ("collection:2", "2030-01-01")):
+        db.upsert_item("set", identity, title=identity, kodi_id=1)
+        db.update_last_seen("set", identity, seen)
+    db.add_merged_set_names("collection:1", ["Gone"])
+    db.add_merged_set_names("collection:2", ["Here"])
+    db.commit()
+    assert db.prune_orphans("set", "2025-01-01") == 1
+    assert db.get_merged_set_names("collection:1") == frozenset()
+    assert db.get_merged_set_names("collection:2") == frozenset({"here"})
+
+
 def test_prune_removes_set_names_and_moves(tmp_path):
     db = TrackerDB(str(tmp_path / "backfill.db"))
     for media_type, identity, seen in (

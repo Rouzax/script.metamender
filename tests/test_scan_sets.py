@@ -633,6 +633,8 @@ def test_merged_set_name_is_learned(tmp_path, kodi_stubs, fake, tmdb_api):
     assert _movie_moves(fake) == [(3, NL_NAME)]
     assert stats["moved"] == 1
     assert "despicable me bros. collection" in tracker.get_set_names(IDENTITY)
+    # Learned from the merge only: it marks a duplicate, never a target.
+    assert "despicable me bros. collection" in tracker.get_merged_set_names(IDENTITY)
     tracker.close()
 
 

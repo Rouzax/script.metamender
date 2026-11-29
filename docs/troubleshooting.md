@@ -112,10 +112,12 @@ library.
   saying MetaMender manages the other entry. MetaMender does not remove
   Kodi's extra entry; that is up to you.
 - **Its file or folder is gone**: an item whose video file (or show folder)
-  no longer exists, while the folder it was in (or, for a movie whose whole
-  folder was deleted, the folder above that) still holds other files or
-  folders, is skipped until you clean the library (**Clean library** in
-  Kodi's video settings or menu). An item on a share that does not answer
+  no longer exists, while a folder up to three levels above it, inside the
+  library's own folder, still holds other files or folders, is skipped
+  until you clean the library (**Clean library** in Kodi's video settings
+  or menu). That covers a deleted movie folder and every episode of a
+  deleted show. A drive that is unplugged or ejected, or a library folder
+  that is missing as a whole, reads as unreachable instead. An item on a share that does not answer
   is unreachable instead and is tried again at the next scan.
 
 ### A plot or title is in the wrong language

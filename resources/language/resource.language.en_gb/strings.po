@@ -188,7 +188,7 @@ msgid "Resume interrupted scans"
 msgstr ""
 
 msgctxt "#32314"
-msgid "When enabled, a scan that was interrupted (for example, by a Kodi restart) will resume from where it left off instead of starting over."
+msgid "When enabled, a background scan that was interrupted (for example, by a Kodi restart) will resume from where it left off instead of starting over. A manual scan always starts over."
 msgstr ""
 
 msgctxt "#32320"
@@ -1761,4 +1761,8 @@ msgstr ""
 
 msgctxt "#32789"
 msgid "Kodi lists this file twice. MetaMender manages its other entry, so nothing can be changed here."
+msgstr ""
+
+msgctxt "#32790"
+msgid "Nothing to look up for {}: no TMDB, TheTVDB or IMDb id found"
 msgstr ""

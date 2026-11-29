@@ -19,8 +19,9 @@ you see while it works.
 
 A scan does not start while a video plays, and a scan that is running pauses
 when you start a video and carries on when you stop. If Kodi closes in the
-middle of a scan, the next one continues where it left off (switch this off
-with **Resume interrupted scans**).
+middle of a scan, the next background scan continues where it left off
+(switch this off with **Resume interrupted scans**). A manual scan always
+starts from the beginning.
 
 While you browse your movies or shows, a scan holds its changes: Kodi reloads
 the list on screen after every change, so MetaMender writes the next one when
@@ -30,10 +31,10 @@ you have not pressed anything for a minute or when you leave the library.
 
 While a scan runs, the MetaMender submenu in the context menu of any movie,
 show, season or episode has **Stop scan**. The scan stops after the item it is
-working on; nothing is undone. The next full scan (the scheduled one, the one
-when Kodi starts, or a manual scan) carries on from where this one stopped
+working on; nothing is undone. The next background full scan (the scheduled
+one or the one when Kodi starts) carries on from where this one stopped
 (unless **Resume interrupted scans** is off, then it starts from the
-beginning). A scan after a library update looks only at the new items and
+beginning). A manual scan always starts from the beginning. A scan after a library update looks only at the new items and
 leaves that point where it is. Update now is not affected.
 
 ## How often a field is checked

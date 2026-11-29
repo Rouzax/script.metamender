@@ -60,6 +60,14 @@ def test_imdb_prepare_logs_start_and_end(imdbratings_stub: MagicMock) -> None:
     assert log.info.call_args_list[-1].kwargs["outcome"] == "error"
 
 
+def test_prepare_outcome_is_error_when_dataset_date_raises(
+        imdbratings_stub: MagicMock) -> None:
+    imdbratings_stub.dataset_date.side_effect = RuntimeError("store gone")
+    with patch.object(imdb_ratings, "log") as log, pytest.raises(RuntimeError):
+        imdb_ratings.prepare(lambda: False)
+    assert log.info.call_args_list[-1].kwargs["outcome"] == "error"
+
+
 def test_imdb_prepare_without_the_module_is_skipped() -> None:
     with patch.object(imdb_ratings, "_module", return_value=None), \
             patch.object(imdb_ratings, "log") as log:

@@ -71,7 +71,7 @@ def _movie(movieid: int, setid: int, folder: str, tmdb: str = "",
 
 
 def _plan(sets=None, members=None, libraries=None, collections=None, holders=None,
-          names=None, set_moves=None):
+          names=None, set_moves=None, merged_names=None):
     if members is None:
         members = [_movie(i, 1, KIDS) for i in range(1, 4)]
     if collections is None:
@@ -84,6 +84,7 @@ def _plan(sets=None, members=None, libraries=None, collections=None, holders=Non
         holders or {},
         names or {},
         set_moves or {},
+        merged_names=merged_names,
     )
 
 
@@ -398,6 +399,51 @@ def test_without_holder_a_set_with_an_unknown_name_is_never_managed():
     assert {m.to_setid for m in moves} == {1} and len(moves) == 4
 
 
+def test_merged_name_marks_a_duplicate_but_never_a_target():
+    # "My Mario" was merged once, so its name is known only from the merge:
+    # with no holder it must not become the set the scraper's is merged
+    # into (that set is renamed to TMDB's name).
+    names = {"collection:86066": frozenset({"my mario"})}
+    merged = {"collection:86066": frozenset({"my mario"})}
+    mine = [_movie(i, 1, KIDS) for i in range(1, 4)]
+    scraper = [_movie(i, 2, KIDS) for i in range(10, 12)]
+    plans, moves = _plan(sets=[M(1, "My Mario"), D(2, "Favourites")],
+                         members=mine + scraper, names=names, merged_names=merged,
+                         collections={m["uniqueid"]["tmdb"]: "86066" for m in mine + scraper})
+    assert [p.reason for p in plans] == [LEFT_SHARED, LEFT_SHARED]
+    assert not moves
+
+
+def test_merged_name_still_marks_a_duplicate():
+    names = {"collection:86066": frozenset({"my mario"})}
+    merged = {"collection:86066": frozenset({"my mario"})}
+    managed = [_movie(i, 1, KIDS) for i in range(1, 3)]
+    # Two of three are of the collection, so the set follows it, but the
+    # third keeps it from being only of the collection: the name alone
+    # makes it a duplicate.
+    dup = [_movie(5, 2, KIDS), _movie(6, 2, KIDS), _movie(7, 2, KIDS)]
+    collections = {m["uniqueid"]["tmdb"]: "86066" for m in managed + dup}
+    collections[dup[2]["uniqueid"]["tmdb"]] = ""
+    plans, moves = _plan(sets=[M(1, "Super Mario"), D(2, "My Mario")],
+                         members=managed + dup, collections=collections,
+                         holders={"collection:86066": 1}, names=names, merged_names=merged)
+    assert [p.reason for p in plans] == [None, LEFT_DUPLICATE]
+    assert plans[1].managed_setid == 1
+    assert [m.movieid for m in moves] == [5, 6]
+
+
+def test_name_in_both_tables_is_a_target():
+    # get_merged_set_names leaves out a name set_names also holds, so a
+    # name TMDB lists stays a target even after a merge learned it.
+    names = {"collection:86066": frozenset({"super mario"})}
+    one = [_movie(i, 1, KIDS) for i in range(1, 3)]
+    two = [_movie(i, 2, KIDS) for i in range(10, 14)]
+    plans, _ = _plan(sets=[M(1, "Super Mario"), D(2, "Favourites")],
+                     members=one + two, names=names, merged_names={},
+                     collections={m["uniqueid"]["tmdb"]: "86066" for m in one + two})
+    assert plans[0].reason is None
+
+
 def test_without_holder_or_known_name_every_set_is_shared():
     plans, moves = _two_sets("Despicable Me Collection")
     assert [p.reason for p in plans] == [LEFT_SHARED, LEFT_SHARED]
@@ -496,10 +542,11 @@ def test_user_moved_movie_is_not_moved_again():
 class _StoredTracker:
     """The tracker reads describe_set makes; any write fails the test."""
 
-    def __init__(self, collections, holders=None, names=None):
+    def __init__(self, collections, holders=None, names=None, moves=None):
         self.collections = collections
         self.holders = holders or {}
         self.names = names or {}
+        self.moves = moves or {}
 
     def get_movie_collection(self, tmdb_id):
         return self.collections.get(tmdb_id)
@@ -511,8 +558,11 @@ class _StoredTracker:
     def get_set_names(self, identity):
         return self.names.get(identity, frozenset())
 
+    def get_merged_set_names(self, identity):
+        return frozenset()
+
     def get_set_move(self, identity):
-        return None
+        return self.moves.get(identity)
 
 
 def _describe(monkeypatch, sets, members, tracker, setid):
@@ -535,6 +585,32 @@ def test_describe_set_uses_stored_collections_only(monkeypatch):
 
 def test_describe_set_of_a_set_kodi_lacks_is_none(monkeypatch):
     assert _describe(monkeypatch, [M(1, "Set")], [], _StoredTracker({}), 2) is None
+
+
+def _duplicate_case(moves):
+    members = [_movie(1, 1, KIDS), _movie(2, 1, KIDS), _movie(3, 2, KIDS)]
+    stored = {"1001": "86066", "1002": "86066", "1003": "86066"}
+    tracker = _StoredTracker(stored, holders={"collection:86066": 1},
+                             names={"collection:86066": frozenset({"toy story bros."})},
+                             moves=moves)
+    return members, tracker
+
+
+def test_describe_duplicate_whose_movies_all_stay_is_left_alone(monkeypatch):
+    # The user put movie 3 back after a merge (a locked move), so nothing
+    # moves out of the duplicate and Details must not say "merged".
+    members, tracker = _duplicate_case(
+        {"tmdb:1003": {"kodi_id": 3, "to_setid": 1, "locked": 1}})
+    plan = _describe(monkeypatch, [M(1, "Toy Story"), M(2, "Toy Story Bros.")], members,
+                     tracker, 2)
+    assert plan.reason == LEFT_SHARED and plan.managed_setid == 1
+
+
+def test_describe_duplicate_with_a_move_stays_duplicate(monkeypatch):
+    members, tracker = _duplicate_case({})
+    plan = _describe(monkeypatch, [M(1, "Toy Story"), M(2, "Toy Story Bros.")], members,
+                     tracker, 2)
+    assert plan.reason == LEFT_DUPLICATE and plan.managed_setid == 1
 
 
 def test_describe_shared_set_names_the_managed_set(monkeypatch):

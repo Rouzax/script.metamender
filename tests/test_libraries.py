@@ -140,6 +140,15 @@ def test_for_file_longest_match():
     assert cfg.for_file("/m/b.mkv") is outer
 
 
+def test_root_for_is_the_longest_matching_folder():
+    cfg = LibraryConfig([_lib("/m/"), _lib("/m/kids/"),
+                         _lib("multipath://smb%3a%2f%2fs%2fa%2f/smb%3a%2f%2fs%2fb/")])
+    assert cfg.root_for("/m/kids/a.mkv") == "/m/kids/"
+    assert cfg.root_for("/m/b.mkv") == "/m/"
+    assert cfg.root_for("smb://s/b/y.mkv") == "smb://s/b"
+    assert cfg.root_for("/x/a.mkv") == ""
+
+
 def test_for_file_none_outside_libraries():
     assert LibraryConfig([_lib("/m/")]).for_file("/x/a.mkv") is None
 

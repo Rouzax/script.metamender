@@ -85,31 +85,17 @@ def test_manual_skips_when_no_api_key(
     assert any(k.get("event") == "manual.skip_no_key" for _a, k in warnings)
 
 
-def test_manual_resume_true_opens_cycle_with_resume(
-    monkeypatch: pytest.MonkeyPatch, patched: Dict[str, MagicMock]
+@pytest.mark.parametrize("resume", [True, False])
+def test_manual_scan_always_opens_a_fresh_cycle(
+    monkeypatch: pytest.MonkeyPatch, patched: Dict[str, MagicMock], resume: bool
 ) -> None:
-    """resume_interrupted is passed to begin_cycle, which decides whether the
-    previous cycle is resumable. It must not gate cycle creation outright: that
-    left cycle_processed set forever and skipped the whole library."""
+    """A manual scan is how the user asks for every item now (deleted local
+    art filled at once): resuming an open cycle would skip every item that
+    cycle already did. Resume interrupted scans is for the background scans."""
     monkeypatch.setattr(
         manual,
         "_load_settings",
-        MagicMock(return_value=_settings(resume_interrupted=True)),
-    )
-
-    manual.run()
-
-    patched["tracker"].begin_cycle.assert_called_once_with(True)
-    assert patched["run_scan"].called
-
-
-def test_manual_resume_false_opens_fresh_cycle(
-    monkeypatch: pytest.MonkeyPatch, patched: Dict[str, MagicMock]
-) -> None:
-    monkeypatch.setattr(
-        manual,
-        "_load_settings",
-        MagicMock(return_value=_settings(resume_interrupted=False)),
+        MagicMock(return_value=_settings(resume_interrupted=resume)),
     )
 
     manual.run()

@@ -109,8 +109,9 @@ system a library uses is chosen on that library's page; see
     Windows for problems that need you are always shown. Default: on.
 
 **Resume interrupted scans**
-:   A scan interrupted by a Kodi restart continues where it stopped, instead of
-    starting over. Default: on.
+:   A background scan interrupted by a Kodi restart continues where it
+    stopped, instead of starting over. A manual scan always starts over, so
+    it checks every item. Default: on.
 
 ### Appearance
 
