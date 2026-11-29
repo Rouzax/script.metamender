@@ -2123,7 +2123,8 @@ def run_scan(
                 nfo_kind = "tvshow" if media_type is SEASON else media_type.name
                 state = nfo_state(nfo_kind, item.get("file", ""))
             if (state == UNREACHABLE and media_type is not SET
-                    and media_gone(item.get("file", ""))):
+                    and media_gone(item.get("file", ""),
+                                   root=libraries.root_for(item.get("file", "")))):
                 # The parent folder lists other entries, so this item was
                 # deleted or moved, not stranded behind an offline share.
                 log.debug(

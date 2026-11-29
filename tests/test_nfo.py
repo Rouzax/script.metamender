@@ -265,6 +265,26 @@ def test_gone_check_goes_up_three_folders_only(vfs, tmp_path):
     assert nfo.media_gone(str(tmp_path / "Movies" / "A" / "B" / "C" / "Film.mkv")) is False
 
 
+def test_gone_check_never_climbs_above_the_library_folder(vfs, tmp_path):
+    # An ejected drive: macOS removes /Volumes/Drive while /Volumes still
+    # lists the system disk. Bounded by the library folder, the movie is
+    # unreachable, not gone.
+    vfs("Volumes", "Macintosh HD", "x")
+    root = str(tmp_path / "Volumes" / "Drive") + os.sep
+    film = str(tmp_path / "Volumes" / "Drive" / "Film (2020)" / "Film.mkv")
+    assert nfo.media_gone(film, root=root) is False
+    assert nfo.media_gone(str(tmp_path / "Volumes" / "Drive" / "Film.mkv"), root=root) is False
+    # Without a library folder the climb is not bounded by one.
+    assert nfo.media_gone(film) is True
+
+
+def test_gone_check_inside_the_library_folder(vfs, tmp_path):
+    vfs("TV", "Other Show", "e.mkv")
+    root = str(tmp_path / "TV") + os.sep
+    episode = str(tmp_path / "TV" / "Show" / "Season 1" / "e.mkv")
+    assert nfo.media_gone(episode, root=root) is True
+
+
 def test_media_gone_for_an_episode_of_a_deleted_show(vfs, tmp_path):
     vfs("TV", "Other Show", "e.mkv")
     assert nfo.media_gone(str(tmp_path / "TV" / "Show" / "Season 1" / "e.mkv")) is True

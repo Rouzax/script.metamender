@@ -575,8 +575,10 @@ when either holds:
   included library and folder count here. Once merged, the set's name
   counts as a name of the collection, so a set Kodi makes under it again
   is merged too. Such a name never makes a set the one MetaMender looks
-  after: if the set it looks after is gone, a set you made that was merged
-  once is not picked in its place and renamed.
+  after: if the set it looks after is gone and the collection has two or
+  more sets, a set you made that was merged once is not picked in its
+  place and renamed. A collection's only set is always the one MetaMender
+  looks after, whatever its name.
 
 Any other set that shares the collection is left alone: no movie is moved
 out of it or into it. That is a set such as "Favourites" that also holds a

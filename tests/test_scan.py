@@ -3808,6 +3808,9 @@ class TestNfoProtection:
         assert not row["cycle_processed"]
         assert stats["gone"] == 1 and stats["skipped"] == 1
         assert stats["unreachable"] == 0
+        # The climb is bounded by the item's library folder (_libs' one
+        # library covers every smb:// path).
+        _mock_gone.assert_called_once_with(item["file"], root="smb://")
 
     @pytest.mark.parametrize("media_type", [TVSHOW, SEASON])
     @patch("resources.lib.data.kodi.update_item", return_value=True)

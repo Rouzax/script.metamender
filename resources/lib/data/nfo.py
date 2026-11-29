@@ -216,7 +216,13 @@ def _is_host_or_root(folder: str) -> bool:
 _GONE_MAX_LEVELS = 3
 
 
-def media_gone(file_path: str) -> bool:
+def _within(folder: str, root: str) -> bool:
+    """Whether folder is root or lies under it, on a path boundary."""
+    f, r = folder.rstrip("/\\"), root.rstrip("/\\")
+    return f == r or (f.startswith(r) and f[len(r):len(r) + 1] in ("/", "\\"))
+
+
+def media_gone(file_path: str, root: str = "") -> bool:
     """The media (or show folder) is missing while a folder above it is
     readable and holds other entries.
 
@@ -225,7 +231,10 @@ def media_gone(file_path: str) -> bool:
     checked is the first one that exists, going up from the media's own
     folder while each is missing (a movie whose folder was deleted, a deleted
     show's season folder), at most ``_GONE_MAX_LEVELS`` folders and never a
-    share host or filesystem root. Any VFS error answers False, so the caller
+    share host or filesystem root. With ``root`` (the item's library folder)
+    it never goes above that folder: an ejected drive's mount point is
+    removed while the folder holding it (/Volumes, /media/<user>, /storage)
+    still lists other drives. Any VFS error answers False, so the caller
     keeps treating the item as unreachable.
     """
     try:
@@ -237,6 +246,8 @@ def media_gone(file_path: str) -> bool:
             return False
         for level in range(_GONE_MAX_LEVELS):
             if level and (not folder or _is_host_or_root(folder)):
+                return False
+            if root and not _within(folder, root):
                 return False
             if _exists(_as_folder(folder)):
                 break
