@@ -64,6 +64,7 @@ _LANG = {
     32483: "Stopped after {} of {} episodes: {}",
     32484: "Could not finish: {}",
     32788: "Kodi lists {} twice; MetaMender updates its other entry",
+    32790: "Nothing to look up for {}: no TMDB, TheTVDB or IMDb id found",
 }
 
 
@@ -72,9 +73,9 @@ def strings(monkeypatch):
     monkeypatch.setattr(refresh, "lang", lambda i: _LANG.get(i, ""))
 
 
-def _stats(updated=0, transient=0, unreachable=0, duplicate=0):
+def _stats(updated=0, transient=0, unreachable=0, duplicate=0, no_ids=0, processed=0):
     return {"updated": updated, "transient": transient, "unreachable": unreachable,
-            "duplicate": duplicate}
+            "duplicate": duplicate, "no_ids": no_ids, "processed": processed}
 
 
 def test_items_are_classified_from_the_stats_delta():
@@ -579,6 +580,32 @@ def test_toast_when_a_duplicate_episode_was_skipped(strings):
     p.item_finished(_stats(), _stats(duplicate=1))
     assert p.toast("Lost", stopped=False, could_not_finish=False) == (
         "Kodi lists Lost twice; MetaMender updates its other entry")
+
+
+def test_toast_when_no_episode_and_not_the_show_has_ids(strings):
+    p = RefreshProgress()
+    p.begin(2, now=0.0)
+    p.item_finished(_stats(), _stats(no_ids=1), counted=False)  # the show itself
+    p.item_finished(_stats(no_ids=1), _stats(no_ids=2))
+    p.item_finished(_stats(no_ids=2), _stats(no_ids=3))
+    assert p.toast("Lost", stopped=False, could_not_finish=False) == (
+        "Nothing to look up for Lost: no TMDB, TheTVDB or IMDb id found")
+
+
+def test_toast_no_changes_when_only_some_items_lack_ids(strings):
+    p = RefreshProgress()
+    p.begin(2, now=0.0)
+    p.item_finished(_stats(), _stats(no_ids=1))
+    p.item_finished(_stats(no_ids=1), _stats(no_ids=1, processed=1))
+    assert p.toast("Lost", stopped=False, could_not_finish=False) == "No changes: Lost"
+
+
+def test_toast_no_changes_when_the_show_itself_was_looked_up(strings):
+    p = RefreshProgress()
+    p.begin(1, now=0.0)
+    p.item_finished(_stats(), _stats(processed=1), counted=False)
+    p.item_finished(_stats(processed=1), _stats(processed=1, no_ids=1))
+    assert p.toast("Lost", stopped=False, could_not_finish=False) == "No changes: Lost"
 
 
 def test_toast_an_update_wins_over_a_skipped_duplicate(strings):

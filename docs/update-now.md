@@ -36,7 +36,9 @@ for it.
   gets **Nothing to look up** instead: add the id in Kodi (or fix the title
   so the scraper finds it) and try again.
 - **A TV show** refreshes the show itself, its season posters and every
-  episode in it.
+  episode in it. When neither the show nor any of its episodes has an id
+  MetaMender can look up, it says **Nothing to look up**, as for a single
+  item.
 - **A season** refreshes its poster and every episode of that season.
 - **A movie set** refreshes the set itself (its name, plot and art), not its
   movies. First it merges the set's duplicates: movies of the set's TMDB

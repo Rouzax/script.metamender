@@ -6,7 +6,8 @@ v1.3.3 (unreleased)
 Improvements:
   - Update now on an item without a TMDB, TheTVDB or IMDb id, for which
     none could be found, says "Nothing to look up" instead of "No
-    changes".
+    changes"; on a show or season, when neither it nor any of its
+    episodes has one.
   - The service start line in the log carries the add-on's version.
 
 Bug Fixes:
