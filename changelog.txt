@@ -1,15 +1,8 @@
 MetaMender Changelog
 ====================
 
-v1.3.3 (unreleased)
+v1.3.3 (2026-11-29)
 -------------------
-Improvements:
-  - Update now on an item without a TMDB, TheTVDB or IMDb id, for which
-    none could be found, says "Nothing to look up" instead of "No
-    changes"; on a show or season, when neither it nor any of its
-    episodes has one.
-  - The service start line in the log carries the add-on's version.
-
 Bug Fixes:
   - A manual scan always starts from the beginning. It used to carry on
     from a background scan that was interrupted, skipping every item
@@ -39,6 +32,13 @@ Bug Fixes:
     are still fetched.
   - The IMDb ratings update logs outcome=error, not success, when
     reading the loaded dataset fails at the end.
+
+Improvements:
+  - Update now on an item without a TMDB, TheTVDB or IMDb id, for which
+    none could be found, says "Nothing to look up" instead of "No
+    changes"; on a show or season, when neither it nor any of its
+    episodes has one.
+  - The service start line in the log carries the add-on's version.
 
 Internal:
   - requirements-dev.txt pins the test and lint tools (with the versions
