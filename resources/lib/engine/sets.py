@@ -277,6 +277,7 @@ def plan_sets(
     holders: dict[str, int],
     names: dict[str, frozenset[str]],
     set_moves: dict[str, dict[str, Any]],
+    merged_names: Optional[dict[str, frozenset[str]]] = None,
 ) -> tuple[list[SetPlan], list[Move]]:
     """A plan for every Kodi set (in the order given) and the moves that
     merge duplicate sets.
@@ -285,7 +286,9 @@ def plan_sets(
     ``collections`` maps a movie's TMDB id to its stored collection ("" for
     none); ``holders`` maps a set identity to the setid its tracker row
     records; ``names`` maps a set identity to its known lowercased names;
-    ``set_moves`` maps a movie identity to its recorded move.
+    ``set_moves`` maps a movie identity to its recorded move;
+    ``merged_names`` maps a set identity to those of its known names that
+    were learned only from a merge (TrackerDB.get_merged_set_names).
 
     Among the sets whose members chose one collection, at most one is
     managed (see _managed_setid). Any other is a duplicate when its name is
@@ -296,8 +299,10 @@ def plan_sets(
     left alone: one counted member of another collection, or of none known,
     keeps the user's set as it is. A set whose name is not known is never a
     merge target unless the tracker already records it as the collection's
-    set. When no set may be managed, every set of the collection is shared
-    and nothing moves.
+    set. A name learned only from a merge makes a set a duplicate but never
+    lets it be managed: the managed set takes TMDB's name, and the merged
+    set may have been one the user made. When no set may be managed, every
+    set of the collection is shared and nothing moves.
     """
     by_set: dict[int, list[dict[str, Any]]] = {}
     for member in members:
@@ -315,7 +320,8 @@ def plan_sets(
     for cid, group in by_collection.items():
         identity = compute_identity({"collection_id": cid}, SET)
         known = names.get(identity, frozenset())
-        managed = _managed_setid(group, holders.get(identity), known)
+        targets = known - (merged_names or {}).get(identity, frozenset())
+        managed = _managed_setid(group, holders.get(identity), targets)
         for plan, _ in group:
             if plan.setid == managed:
                 continue
@@ -607,7 +613,7 @@ def _learn_merged_names(tracker: Any, plans: list[SetPlan], merged_from: set[int
     holds, and a collection with such a set gets no second set made."""
     for plan in plans:
         if plan.reason == LEFT_DUPLICATE and plan.collection_id and plan.setid in merged_from:
-            tracker.add_set_names(_set_identity(plan.collection_id), [plan.title])
+            tracker.add_merged_set_names(_set_identity(plan.collection_id), [plan.title])
 
 
 def _collection_fetch(collection_id: str, api_key: str) -> Callable[[], Any]:
@@ -976,22 +982,26 @@ def _joins_for(
 
 def _tracker_facts(
     tracker: Any, members: list[dict[str, Any]], collections: dict[str, str],
-) -> tuple[dict[str, int], dict[str, frozenset[str]], dict[str, dict[str, Any]]]:
-    """plan_sets' holders, names and set_moves, read from the tracker."""
+) -> tuple[dict[str, int], dict[str, frozenset[str]], dict[str, dict[str, Any]],
+           dict[str, frozenset[str]]]:
+    """plan_sets' holders, names, set_moves and merged_names, read from the
+    tracker."""
     holders: dict[str, int] = {}
     names: dict[str, frozenset[str]] = {}
+    merged: dict[str, frozenset[str]] = {}
     for identity in {_set_identity(cid) for cid in collections.values() if cid}:
         row = tracker.get_item(SET.name, identity)
         if row and row.get("kodi_id") is not None:
             holders[identity] = int(row["kodi_id"])
         names[identity] = tracker.get_set_names(identity)
+        merged[identity] = tracker.get_merged_set_names(identity)
     set_moves: dict[str, dict[str, Any]] = {}
     for member in members:
         movie = compute_identity(member, MOVIE)
         recorded = tracker.get_set_move(movie)
         if recorded is not None:
             set_moves[movie] = recorded
-    return holders, names, set_moves
+    return holders, names, set_moves, merged
 
 
 def describe_set(setid: int, libraries: LibraryConfig, tracker: Any) -> Optional[SetPlan]:
@@ -1010,9 +1020,9 @@ def describe_set(setid: int, libraries: LibraryConfig, tracker: Any) -> Optional
         return None
     members = _set_members(kodi.get_movies_for_sets())
     collections = _stored_collections(tracker, members)
-    holders, names, set_moves = _tracker_facts(tracker, members, collections)
+    holders, names, set_moves, merged = _tracker_facts(tracker, members, collections)
     plans, _ = plan_sets(kodi_sets, members, libraries, collections, holders, names,
-                         set_moves)
+                         set_moves, merged_names=merged)
     plan = next(p for p in plans if p.setid == setid)
     if plan.reason != LEFT_SHARED:
         return plan
@@ -1087,14 +1097,16 @@ def prepare_sets(
 
     # Every listed movie's recorded move, so a joined movie the user took
     # back out of its set is locked too.
-    holders, names, set_moves = _tracker_facts(tracker, movies, collections)
+    holders, names, set_moves, merged = _tracker_facts(tracker, movies, collections)
     _lock_user_moves(tracker, movies, set_moves)
 
     plans, moves = plan_sets(kodi_sets, members, libraries, collections, holders, names,
-                             set_moves)
+                             set_moves, merged_names=merged)
     if _learn_names(ctx, plans, names):
+        # A name TMDB lists is a target even when a merge learned it first.
+        merged = {identity: tracker.get_merged_set_names(identity) for identity in merged}
         plans, moves = plan_sets(kodi_sets, members, libraries, collections, holders,
-                                 names, set_moves)
+                                 names, set_moves, merged_names=merged)
 
     target = _target_setid(plans, only_setid) if only_setid is not None else None
     if only_setid is not None:
@@ -1123,9 +1135,9 @@ def prepare_sets(
             kodi_sets = kodi.get_all_items(SET)
             members = _set_members(kodi.get_movies_for_sets())
             by_setid = {int(s.get("setid") or 0): s for s in kodi_sets}
-            holders, names, set_moves = _tracker_facts(tracker, members, join_cols)
+            holders, names, set_moves, merged = _tracker_facts(tracker, members, join_cols)
             plans, _ = plan_sets(kodi_sets, members, libraries, join_cols, holders, names,
-                                 set_moves)
+                                 set_moves, merged_names=merged)
             moved, plots = {}, {}
 
     tracked = tracker.identities_by_kodi_id(SET.name)

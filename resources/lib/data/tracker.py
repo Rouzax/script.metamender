@@ -165,6 +165,18 @@ CREATE TABLE IF NOT EXISTS set_names (
     PRIMARY KEY (identity, name)
 );
 
+-- Names of a collection learned only from merging a set that carried
+-- them (a scraper's name TMDB no longer lists, or a set the user made of
+-- the collection's movies). Like set_names they make a set a duplicate,
+-- but never the set a collection is managed in: that set is renamed to
+-- TMDB's name, and a user's set must never be. A table of its own, since
+-- a column on set_names would need a schema bump, which drops every table.
+CREATE TABLE IF NOT EXISTS set_merged_names (
+    identity TEXT NOT NULL,
+    name TEXT NOT NULL,
+    PRIMARY KEY (identity, name)
+);
+
 -- The last time MetaMender moved a movie (keyed on the movie's identity)
 -- out of a duplicate set. locked marks a move the user undid by hand, so
 -- the movie is never moved again.
@@ -216,7 +228,8 @@ _IDENTITY_TABLES = ("field_keep", "art_seen", "art_checks")
 
 # Tables keyed on the identity alone, which belong to one media type: pruned
 # with that type's items.
-_TYPE_TABLES = {"set": ("set_names",), "movie": ("set_moves", "set_seen")}
+_TYPE_TABLES = {"set": ("set_names", "set_merged_names"),
+                "movie": ("set_moves", "set_seen")}
 
 
 class TrackerDB:
@@ -1108,19 +1121,40 @@ class TrackerDB:
     def add_set_names(self, identity: str, names: Iterable[str]) -> None:
         """Add known names of a set's collection, lowercased and stripped;
         empty names are skipped (no commit)."""
+        self._add_names("set_names", identity, names)
+
+    def add_merged_set_names(self, identity: str, names: Iterable[str]) -> None:
+        """Add names learned from a merged set (see set_merged_names), as
+        add_set_names does."""
+        self._add_names("set_merged_names", identity, names)
+
+    def _add_names(self, table: str, identity: str, names: Iterable[str]) -> None:
         rows = sorted({(identity, n.strip().lower()) for n in names if n.strip()})
         try:
             self._conn.executemany(
-                "INSERT OR IGNORE INTO set_names (identity, name) VALUES (?, ?)", rows,
+                "INSERT OR IGNORE INTO {} (identity, name) VALUES (?, ?)".format(table), rows,
             )
         except sqlite3.Error:
             log.exception("Failed to record set names", event="tracker.error",
                           identity=identity)
 
     def get_set_names(self, identity: str) -> frozenset[str]:
-        """The known lowercased names of a set's collection."""
+        """Every known lowercased name of a set's collection, merged ones
+        included."""
         rows = self._conn.execute(
-            "SELECT name FROM set_names WHERE identity = ?", (identity,),
+            "SELECT name FROM set_names WHERE identity = ? "
+            "UNION SELECT name FROM set_merged_names WHERE identity = ?",
+            (identity, identity),
+        ).fetchall()
+        return frozenset(r["name"] for r in rows)
+
+    def get_merged_set_names(self, identity: str) -> frozenset[str]:
+        """The known names learned only from a merge: those set_names does
+        not hold too. They never let a set be chosen as the managed one."""
+        rows = self._conn.execute(
+            "SELECT name FROM set_merged_names WHERE identity = ? "
+            "EXCEPT SELECT name FROM set_names WHERE identity = ?",
+            (identity, identity),
         ).fetchall()
         return frozenset(r["name"] for r in rows)
 
