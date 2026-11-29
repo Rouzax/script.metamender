@@ -47,7 +47,9 @@ for it.
   merges it into the set MetaMender manages and refreshes that set. A
   notification says **Updated** when the set changed or a movie moved.
   For a set MetaMender leaves alone, nothing changes and the notification
-  says **MetaMender leaves this set alone; Details says why**: its
+  says **MetaMender leaves this set alone; Details says why**. That
+  includes a duplicate whose movies all stay (you put them there, or their
+  library does not have **Movie sets** ticked); its
   [Details window](details.md#a-set-metamender-leaves-alone) gives the
   reason.
 

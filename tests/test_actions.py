@@ -477,6 +477,17 @@ def test_update_now_on_a_duplicate_set_runs_the_merge(set_patched):
     assert set_patched["notify"].call_args[0][0] == "No changes: Heat Collectie"
 
 
+def test_update_now_on_a_duplicate_whose_movies_all_stay_says_left_alone(set_patched):
+    # describe_set reports such a duplicate as shared (sets.describe_set):
+    # nothing moves out of it, so the pass leaves it alone and says so.
+    set_patched["describe"].side_effect = [
+        _set_plan("duplicate", "Heat Collectie"), _set_plan("shared", "Heat Collectie")]
+    set_patched["run_scan"].return_value = {"updated": 0}
+    actions.update_now("set", "40")
+    set_patched["run_scan"].assert_called_once()
+    assert [c.args[0] for c in set_patched["notify"].call_args_list] == ["s32774"]
+
+
 def test_update_now_on_a_missing_set(set_patched):
     set_patched["describe"].return_value = None
     actions.update_now("set", "40")
