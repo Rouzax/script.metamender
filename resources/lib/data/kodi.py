@@ -18,7 +18,14 @@ from typing import Any
 
 import xbmc
 
-from resources.lib.data.media_types import MOVIE, SEASON, SET, TVSHOW, MediaType
+from resources.lib.data.media_types import (
+    EPISODE,
+    MOVIE,
+    SEASON,
+    SET,
+    TVSHOW,
+    MediaType,
+)
 from resources.lib.engine.art import ART_FIELDS, unwrap
 from resources.lib.utils import KodiQueryError, get_logger, log_timing
 
@@ -81,8 +88,11 @@ def _build_properties(media_type: MediaType, art: bool = True) -> list[str]:
 
 
 def _id_properties(media_type: MediaType) -> list[str]:
-    """The properties of an ids-only listing (get_all_items)."""
-    return [] if media_type in (SEASON, SET) else ["file"]
+    """The properties of an ids-only listing (get_all_items). Episodes also
+    carry their numbers: the episodes of a multi-episode file share it."""
+    if media_type in (SEASON, SET):
+        return []
+    return ["file", "season", "episode"] if media_type is EPISODE else ["file"]
 
 
 def flatten_art(item: dict[str, Any], media_type: MediaType) -> dict[str, Any]:

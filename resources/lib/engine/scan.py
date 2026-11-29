@@ -1457,6 +1457,13 @@ def _season_items(
     return items
 
 
+def _entry_key(listed_item: dict[str, Any]) -> tuple[str, Any, Any]:
+    """What makes two listed entries the same item: the file and, for an
+    episode, its season and episode number (None for other types)."""
+    return (str(listed_item.get("file") or ""), listed_item.get("season"),
+            listed_item.get("episode"))
+
+
 def _new_items(
     tracker: TrackerDB, media_type: MediaType, art: bool,
     libraries: LibraryConfig, stats: dict[str, Any],
@@ -1469,16 +1476,38 @@ def _new_items(
     excluded in ``stats`` here, before its details call: it never gets a
     tracker row, so every library-event scan would fetch it again. Items
     dropped here get their last_seen from the next full scan. An item in no
-    library is fetched and counted by the item loop, as on a full scan."""
+    library is fetched and counted by the item loop, as on a full scan.
+
+    A second entry Kodi lists for the file of a known, still listed id is
+    skipped as ``duplicate`` before its details call too: the item loop
+    would skip it anyway, so fetching it on every library update is waste.
+    Episodes match on their numbers as well, since the episodes of a
+    multi-episode file share it. A re-added item is still fetched, since its
+    old id is no longer listed."""
     known = tracker.known_kodi_ids(media_type.name)
     listed = kodi.get_all_items(media_type, ids_only=True)
+    id_field = media_type.kodi_id_field
+    kept_by_file = {
+        _entry_key(it): it.get(id_field) for it in listed
+        if it.get("file") and it.get(id_field) in known
+    }
     fresh: list[Any] = []
     excluded = 0
     for listed_item in listed:
-        kodi_id = listed_item.get(media_type.kodi_id_field)
+        kodi_id = listed_item.get(id_field)
         if kodi_id in known:
             continue
         file_path = listed_item.get("file") or ""
+        key = _entry_key(listed_item)
+        if file_path and key in kept_by_file:
+            log.debug(
+                "Second Kodi entry for a tracked file, skipped",
+                event="scan.duplicate_file", kodi_id=kodi_id,
+                kept_kodi_id=kept_by_file[key],
+            )
+            stats["skipped"] += 1
+            stats["duplicate"] += 1
+            continue
         if (libraries.for_file(file_path) is not None
                 and libraries.included_for(file_path) is None):
             excluded += 1
