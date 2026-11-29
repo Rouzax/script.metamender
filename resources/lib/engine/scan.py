@@ -27,6 +27,7 @@ Logging:
           reason="gone": the media is missing from a folder that lists other
           entries;
           reason="no_fields": its library has nothing switched on;
+          reason="no_ids": no id a provider can be asked with, none found;
           reason="providers_down": every provider its library needs is
           disabled while another library's still work; scan.complete
           counts these)
@@ -315,6 +316,9 @@ def _make_stats() -> dict[str, Any]:
         "unmatched": 0,
         # Second Kodi entries for a file whose other entry holds the row.
         "duplicate": 0,
+        # Items with no id a provider could be asked with, and none found:
+        # Update now says there is nothing to look up.
+        "no_ids": 0,
         # Fields left unchecked because a provider failed transiently, plus
         # items skipped while an id lookup, or Kodi's answer about the item a
         # tracker row records, was missing: Update now tells "could not
@@ -1947,10 +1951,11 @@ def run_scan(
         if not any(kodi_ids) and media_type.name != "episode":
             log.debug(
                 "Skipping item without external IDs",
-                event="scan.skip",
+                event="scan.skip", reason="no_ids",
                 title=title,
             )
             stats["skipped"] += 1
+            stats["no_ids"] += 1
             continue
         tmdb_id, imdb_id, tvdb_id, _unknown = kodi_ids
 
@@ -2171,14 +2176,16 @@ def run_scan(
         if not ids.any():
             log.debug(
                 "Item has no usable ID, skipping",
-                event="scan.skip", title=title, media_type=media_type.name,
-                tvdb_transient=ids.tvdb_transient,
+                event="scan.skip", reason="no_ids", title=title,
+                media_type=media_type.name, tvdb_transient=ids.tvdb_transient,
             )
             _finish_lookups(ctx, identity, ids, today)
             tracker.mark_cycle_processed(media_type.name, identity)
             stats["skipped"] += 1
             if ids.tvdb_transient or ids.tmdb_transient:
                 stats["transient"] += 1
+            else:
+                stats["no_ids"] += 1
             continue
 
         log.debug(
@@ -2482,6 +2489,7 @@ def run_scan(
         excluded=stats["excluded"],
         unmatched=stats["unmatched"],
         duplicate=stats["duplicate"],
+        no_ids=stats["no_ids"],
         unknown_ids_accepted=shared.counts["unknown_ids_accepted"],
         episodes_found_by_tvdb=shared.counts["episodes_found_by_tvdb"],
         disabled=breaker.disabled(),

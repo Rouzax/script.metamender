@@ -32,6 +32,9 @@ for it.
   answer (the item is then checked again on its normal schedule). When Kodi
   lists the item's video file twice and MetaMender updates the other entry,
   it says so instead of **No changes**: use Update now on that other entry.
+  An item without a TMDB, TheTVDB or IMDb id, for which none could be found,
+  gets **Nothing to look up** instead: add the id in Kodi (or fix the title
+  so the scraper finds it) and try again.
 - **A TV show** refreshes the show itself, its season posters and every
   episode in it.
 - **A season** refreshes its poster and every episode of that season.

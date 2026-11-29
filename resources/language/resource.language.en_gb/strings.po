@@ -1762,3 +1762,7 @@ msgstr ""
 msgctxt "#32789"
 msgid "Kodi lists this file twice. MetaMender manages its other entry, so nothing can be changed here."
 msgstr ""
+
+msgctxt "#32790"
+msgid "Nothing to look up for {}: no TMDB, TheTVDB or IMDb id found"
+msgstr ""

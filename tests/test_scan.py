@@ -589,6 +589,7 @@ class TestRunScanMovies:
         tracker.close()
 
         assert stats["skipped"] >= 1
+        assert stats["no_ids"] == 1 and stats["transient"] == 0
         assert not mock_fetch.called
 
     @patch("resources.lib.data.kodi.get_all_items")

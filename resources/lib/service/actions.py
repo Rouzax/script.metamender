@@ -311,6 +311,8 @@ def _report(
         notify(lang(32350).format(title))  # Updated: {}
     elif unchecked:
         notify(lang(32353).format(title))  # Could not check now: {}
+    elif stats.get("no_ids"):
+        notify(lang(32790).format(title))  # Nothing to look up for {}
     elif stats.get("duplicate"):
         # The scan skipped this entry: Kodi lists its file twice and the
         # other entry holds the item's row.
