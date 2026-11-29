@@ -542,10 +542,11 @@ def test_user_moved_movie_is_not_moved_again():
 class _StoredTracker:
     """The tracker reads describe_set makes; any write fails the test."""
 
-    def __init__(self, collections, holders=None, names=None):
+    def __init__(self, collections, holders=None, names=None, moves=None):
         self.collections = collections
         self.holders = holders or {}
         self.names = names or {}
+        self.moves = moves or {}
 
     def get_movie_collection(self, tmdb_id):
         return self.collections.get(tmdb_id)
@@ -561,7 +562,7 @@ class _StoredTracker:
         return frozenset()
 
     def get_set_move(self, identity):
-        return None
+        return self.moves.get(identity)
 
 
 def _describe(monkeypatch, sets, members, tracker, setid):
@@ -584,6 +585,32 @@ def test_describe_set_uses_stored_collections_only(monkeypatch):
 
 def test_describe_set_of_a_set_kodi_lacks_is_none(monkeypatch):
     assert _describe(monkeypatch, [M(1, "Set")], [], _StoredTracker({}), 2) is None
+
+
+def _duplicate_case(moves):
+    members = [_movie(1, 1, KIDS), _movie(2, 1, KIDS), _movie(3, 2, KIDS)]
+    stored = {"1001": "86066", "1002": "86066", "1003": "86066"}
+    tracker = _StoredTracker(stored, holders={"collection:86066": 1},
+                             names={"collection:86066": frozenset({"toy story bros."})},
+                             moves=moves)
+    return members, tracker
+
+
+def test_describe_duplicate_whose_movies_all_stay_is_left_alone(monkeypatch):
+    # The user put movie 3 back after a merge (a locked move), so nothing
+    # moves out of the duplicate and Details must not say "merged".
+    members, tracker = _duplicate_case(
+        {"tmdb:1003": {"kodi_id": 3, "to_setid": 1, "locked": 1}})
+    plan = _describe(monkeypatch, [M(1, "Toy Story"), M(2, "Toy Story Bros.")], members,
+                     tracker, 2)
+    assert plan.reason == LEFT_SHARED and plan.managed_setid == 1
+
+
+def test_describe_duplicate_with_a_move_stays_duplicate(monkeypatch):
+    members, tracker = _duplicate_case({})
+    plan = _describe(monkeypatch, [M(1, "Toy Story"), M(2, "Toy Story Bros.")], members,
+                     tracker, 2)
+    assert plan.reason == LEFT_DUPLICATE and plan.managed_setid == 1
 
 
 def test_describe_shared_set_names_the_managed_set(monkeypatch):

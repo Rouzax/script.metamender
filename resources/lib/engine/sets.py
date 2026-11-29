@@ -1014,6 +1014,10 @@ def describe_set(setid: int, libraries: LibraryConfig, tracker: Any) -> Optional
     ``managed_setid`` is the set that follows the collection, or, when no
     set of it is managed, another set of the collection, so Details can
     name the set it shares with.
+
+    A duplicate none of whose movies would move (each put there by the
+    user, or in a library without Movie sets) is described as shared: it
+    is never merged, so "merged" would not be true.
     """
     kodi_sets = kodi.get_all_items(SET, art=False)
     if not any(int(s.get("setid") or 0) == setid for s in kodi_sets):
@@ -1021,9 +1025,11 @@ def describe_set(setid: int, libraries: LibraryConfig, tracker: Any) -> Optional
     members = _set_members(kodi.get_movies_for_sets())
     collections = _stored_collections(tracker, members)
     holders, names, set_moves, merged = _tracker_facts(tracker, members, collections)
-    plans, _ = plan_sets(kodi_sets, members, libraries, collections, holders, names,
-                         set_moves, merged_names=merged)
+    plans, moves = plan_sets(kodi_sets, members, libraries, collections, holders, names,
+                             set_moves, merged_names=merged)
     plan = next(p for p in plans if p.setid == setid)
+    if plan.reason == LEFT_DUPLICATE and not any(m.from_setid == setid for m in moves):
+        return replace(plan, reason=LEFT_SHARED)
     if plan.reason != LEFT_SHARED:
         return plan
     same = [p for p in plans if p.collection_id == plan.collection_id and p.setid != setid]
