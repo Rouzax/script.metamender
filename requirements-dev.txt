@@ -1,15 +1,26 @@
-# Dev tools for the test suite and the lint gates; not part of the add-on
-# (the release zip is an allow-list, docker/scripts/stage.py). Exact pins,
-# as installed where the suite last passed. Python 3.9 (the add-on's floor)
-# runs the suite with its own pins; the lint tools run on a newer Python.
-pytest==9.1.1; python_version >= "3.10"
-pytest==8.4.2; python_version < "3.10"
-pytest-cov==7.1.0; python_version >= "3.10"
-Pillow==13.0.0; python_version >= "3.10"
-Pillow==11.3.0; python_version < "3.10"
-requests==2.34.2; python_version >= "3.10"
-requests==2.32.5; python_version < "3.10"
-ruff==0.17.3; python_version >= "3.10"
-pyflakes==4.1.0; python_version >= "3.10"
-pyright==1.1.414; python_version >= "3.10"
-vulture==2.16; python_version >= "3.10"
+# The test suite's and the lint gates' tools, pinned. Edit this file, then
+# regenerate the lock:
+#
+#   uv pip compile requirements-dev.txt --universal --python-version 3.9 \
+#       --generate-hashes --no-header --exclude-newer <cutoff> \
+#       -o requirements-dev.lock
+#
+# uv leaves out every version published after <cutoff>. Choose it so nothing
+# in the lock is less than 48 hours old, freshly published versions being
+# where compromised releases surface; 2026-11-27T00:00:00Z for this set.
+#
+# Install with: pip install --require-hashes -r requirements-dev.lock
+# Python 3.9 and 3.10 (the add-on's floor and what OSMC runs) take the older
+# test pins; pytest 9 and Pillow 13 need a newer Python. Neither file ships
+# in the add-on zip (docker/scripts/stage.py builds it from an allow-list).
+pytest==9.1.1; python_version >= "3.11"
+pytest==8.4.2; python_version < "3.11"
+pytest-cov==7.1.0; python_version >= "3.11"
+Pillow==13.0.0; python_version >= "3.11"
+Pillow==11.3.0; python_version < "3.11"
+requests==2.34.2; python_version >= "3.11"
+requests==2.32.5; python_version < "3.11"
+ruff==0.17.3; python_version >= "3.11"
+pyflakes==4.1.0; python_version >= "3.11"
+pyright==1.1.414; python_version >= "3.11"
+vulture==2.16; python_version >= "3.11"

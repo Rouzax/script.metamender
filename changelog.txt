@@ -37,8 +37,10 @@ Bug Fixes:
     reading the loaded dataset fails at the end.
 
 Internal:
-  - requirements-dev.txt pins the test and lint tools (with the Python
-    3.9 versions the suite runs on there); it is not in the add-on zip.
+  - requirements-dev.txt pins the test and lint tools (with the versions
+    Python 3.9 and 3.10 need), and requirements-dev.lock holds them and
+    their dependencies with hashes, for pip install --require-hashes.
+    Neither is in the add-on zip.
 
 v1.3.2 (2026-11-28)
 -------------------

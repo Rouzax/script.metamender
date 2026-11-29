@@ -81,7 +81,9 @@ An issue without a milestone has not been triaged yet. The label list lives in
   `isinstance` call evaluated at runtime. `tests/test_python_floor.py`
   checks this.
 - For the checks: `pytest`, `Pillow` (for the art tests), `ruff`, `pyflakes`
-  and `pyright`.
+  and `pyright`, installed from the hash-locked `requirements-dev.lock`
+  (`pip install --require-hashes -r requirements-dev.lock`; see the header
+  of `requirements-dev.txt`). Python 3.9 and 3.10 get the test tools only.
 - For the docs site: Zensical, installed from the hash-locked
   `requirements-docs.lock` (see the header of `requirements-docs.txt`).
 
