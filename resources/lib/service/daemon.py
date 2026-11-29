@@ -739,13 +739,16 @@ def run() -> None:
     # reconfigure now that settings are readable.
     try:
         debug_on = get_bool_setting('logging')
-        addon_id = get_addon().getAddonInfo('id')
+        addon = get_addon()
+        addon_id = addon.getAddonInfo('id')
+        version = addon.getAddonInfo('version')
     except RuntimeError:
         debug_on = False
         addon_id = DEFAULT_ADDON_ID
+        version = ""
     StructuredLogger.reconfigure(debug_enabled=debug_on, addon_id=addon_id)
 
-    log.info("Service started", event="service.start")
+    log.info("Service started", event="service.start", version=version)
     clear_file_lock()
 
     monitor = MetaMendMonitor()

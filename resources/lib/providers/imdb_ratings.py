@@ -72,7 +72,11 @@ def prepare(abort: Callable[[], bool]) -> bool:
                 "IMDb ratings refresh failed",
                 event="imdb_ratings.refresh_failed",
             )
-        return mod.dataset_date() is not None
+        try:
+            return mod.dataset_date() is not None
+        except Exception:
+            outcome = "error"
+            raise
     finally:
         log.info(
             "IMDb ratings update finished",

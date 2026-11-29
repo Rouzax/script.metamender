@@ -1554,3 +1554,15 @@ def test_full_scan_stopped_early_logs_an_open_cycle(kodi_stubs, tmp_path):
     with patch.object(daemon, "log") as log:
         _run_on_clock(str(tmp_path / "t.db"), hours=[0], scan=scan)
     assert _events(log, "info").count("service.cycle_incomplete") == 1
+
+
+def test_service_start_logs_the_version(kodi_stubs):
+    addon = MagicMock()
+    addon.getAddonInfo.side_effect = lambda key: {"id": "script.metamender",
+                                                  "version": "1.3.3"}[key]
+    with patch.object(daemon, "get_addon", return_value=addon), \
+            patch.object(daemon, "log") as log:
+        _run_daemon_locked(ticks=1)
+    start = [c.kwargs for c in log.info.call_args_list
+             if c.kwargs.get("event") == "service.start"]
+    assert start == [{"event": "service.start", "version": "1.3.3"}]
