@@ -104,7 +104,11 @@ def run() -> None:
             log.warning("No libraries to scan", event="manual.no_libraries")
             return
 
-        tracker.begin_cycle(settings["resume_interrupted"])
+        # Always a fresh cycle: resuming one would skip every item the open
+        # cycle already did, and with it the local art check below, which is
+        # what a manual scan is asked for. Resume interrupted scans is for
+        # the background scans.
+        tracker.begin_cycle(False)
 
         tmdb_api_key = settings["tmdb_api_key"]
 

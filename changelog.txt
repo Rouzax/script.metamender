@@ -11,6 +11,10 @@ Improvements:
   - The service start line in the log carries the add-on's version.
 
 Bug Fixes:
+  - A manual scan always starts from the beginning. It used to carry on
+    from a background scan that was interrupted, skipping every item
+    that scan had already done, so local art you had deleted from those
+    items was not filled until the weekly check.
   - Episodes of a deleted show count as gone instead of unreachable at
     every scan: the gone check now goes up to three folders above the
     video file while each is missing, never above the item's library
