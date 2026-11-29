@@ -7661,8 +7661,8 @@ class TestDuplicateBeforeLookup:
         tracker.upsert_item("movie", compute_identity(kept, MOVIE), title="Film", kodi_id=10)
         tracker.commit()
         mock_all.return_value = [
-            {"movieid": 10, "file": kept["file"]},
-            {"movieid": 11, "file": kept["file"]},
+            {"movieid": 10, "file": kept["file"], "uniqueid": {"tmdb": "11"}},
+            {"movieid": 11, "file": kept["file"], "uniqueid": {"tmdb": "11"}},
         ]
 
         stats = run_scan(MOVIE, tracker, _kids_excluded(), "k",
@@ -7687,7 +7687,8 @@ class TestDuplicateBeforeLookup:
                             kodi_id=10)
         tracker.commit()
         # Kodi re-added the movie: id 10 is no longer listed.
-        mock_all.return_value = [{"movieid": 12, "file": readded["file"]}]
+        mock_all.return_value = [{"movieid": 12, "file": readded["file"],
+                                  "uniqueid": {"tmdb": "11"}}]
         mock_by_id.side_effect = lambda mt, i, art=True: {12: readded}.get(i)
         mock_lookup.return_value = (ITEM_GONE, None)
         mock_tmdb.return_value = _tmdb_movie_response()
@@ -7723,3 +7724,51 @@ class TestDuplicateBeforeLookup:
 
         assert [it["episodeid"] for it in items] == [21]
         assert stats["duplicate"] == 0
+
+    @patch("resources.lib.engine.scan.get_item_by_id")
+    @patch("resources.lib.data.kodi.get_all_items")
+    def test_new_items_fetches_a_second_scrape_of_a_file_under_another_id(
+        self, mock_all, mock_by_id, tmp_path, kodi_stubs
+    ):
+        from resources.lib.engine.scan import _new_items
+        tracker = _make_tracker(tmp_path)
+        kept = _make_movie_item(movie_id=10, tmdb_id="11")
+        tracker.upsert_item("movie", compute_identity(kept, MOVIE), title="Film", kodi_id=10)
+        tracker.commit()
+        shared = "smb://server/movies/film.mkv"
+        mock_all.return_value = [
+            {"movieid": 10, "file": shared, "uniqueid": {"tmdb": "11"}},
+            {"movieid": 11, "file": shared, "uniqueid": {"tmdb": "99"}},
+            {"movieid": 12, "file": shared, "uniqueid": {}},
+        ]
+        mock_by_id.side_effect = lambda mt, i, art=True: {"movieid": i}
+        stats = {"skipped": 0, "excluded": 0, "duplicate": 0}
+
+        items = _new_items(tracker, MOVIE, False, _kids_excluded(), stats)
+        tracker.close()
+
+        # Another id is another item; no id cannot be told apart here.
+        assert [it["movieid"] for it in items] == [11, 12]
+        assert stats["duplicate"] == 0
+
+    @patch("resources.lib.engine.scan.get_item_by_id")
+    @patch("resources.lib.data.kodi.get_all_items")
+    def test_new_items_counts_an_excluded_duplicate_as_excluded(
+        self, mock_all, mock_by_id, tmp_path, kodi_stubs
+    ):
+        from resources.lib.engine.scan import _new_items
+        tracker = _make_tracker(tmp_path)
+        kept = _make_movie_item(movie_id=10, tmdb_id="11")
+        tracker.upsert_item("movie", compute_identity(kept, MOVIE), title="Film", kodi_id=10)
+        tracker.commit()
+        shared = "smb://server/kids/film.mkv"
+        mock_all.return_value = [
+            {"movieid": 10, "file": shared, "uniqueid": {"tmdb": "11"}},
+            {"movieid": 11, "file": shared, "uniqueid": {"tmdb": "11"}},
+        ]
+        stats = {"skipped": 0, "excluded": 0, "duplicate": 0}
+
+        assert _new_items(tracker, MOVIE, False, _kids_excluded(), stats) == []
+        tracker.close()
+
+        assert stats["excluded"] == 1 and stats["duplicate"] == 0

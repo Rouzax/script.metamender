@@ -27,9 +27,12 @@ Bug Fixes:
     you, or its library does not have Movie sets ticked): it shows as
     left alone.
   - A scan after a library update no longer fetches the details of a
-    second Kodi entry for a file MetaMender already follows under
-    another entry; it is counted as a duplicate straight away. The
-    episodes of a multi-episode file are still fetched.
+    second Kodi entry for an item MetaMender already follows under
+    another entry (same file and same TMDB or IMDb id, or for an episode
+    the same numbers); it is counted as a duplicate straight away, or as
+    excluded in an excluded library, as a full scan counts it. The
+    episodes of a multi-episode file and a file scraped under another id
+    are still fetched.
   - The IMDb ratings update logs outcome=error, not success, when
     reading the loaded dataset fails at the end.
 

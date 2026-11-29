@@ -88,11 +88,12 @@ def _build_properties(media_type: MediaType, art: bool = True) -> list[str]:
 
 
 def _id_properties(media_type: MediaType) -> list[str]:
-    """The properties of an ids-only listing (get_all_items). Episodes also
-    carry their numbers: the episodes of a multi-episode file share it."""
+    """The properties of an ids-only listing (get_all_items): the file, and
+    what the scan's identity of an item needs to tell two entries for one
+    file apart (an episode's numbers, a movie's or show's ids)."""
     if media_type in (SEASON, SET):
         return []
-    return ["file", "season", "episode"] if media_type is EPISODE else ["file"]
+    return ["file", "season", "episode"] if media_type is EPISODE else ["file", "uniqueid"]
 
 
 def flatten_art(item: dict[str, Any], media_type: MediaType) -> dict[str, Any]:

@@ -1461,11 +1461,22 @@ def _season_items(
     return items
 
 
-def _entry_key(listed_item: dict[str, Any]) -> tuple[str, Any, Any]:
-    """What makes two listed entries the same item: the file and, for an
-    episode, its season and episode number (None for other types)."""
-    return (str(listed_item.get("file") or ""), listed_item.get("season"),
-            listed_item.get("episode"))
+def _entry_key(listed_item: dict[str, Any], media_type: MediaType) -> tuple[str, str] | None:
+    """What makes two listed entries one item to the item loop: the file and
+    the tracker identity (an episode's numbers, a movie's or show's TMDB or
+    IMDb id). None when the listing cannot tell: no file, or a movie or show
+    without either id, whose identity needs its title and date."""
+    file_path = str(listed_item.get("file") or "")
+    if not file_path:
+        return None
+    if media_type.name == "episode":
+        if listed_item.get("season") is None or listed_item.get("episode") is None:
+            return None
+        return file_path, "S{}E{}".format(listed_item["season"], listed_item["episode"])
+    uid = listed_item.get("uniqueid") or {}
+    if not (uid.get("tmdb") or uid.get("themoviedb") or uid.get("imdb")):
+        return None
+    return file_path, compute_identity(listed_item, media_type)
 
 
 def _new_items(
@@ -1482,19 +1493,21 @@ def _new_items(
     dropped here get their last_seen from the next full scan. An item in no
     library is fetched and counted by the item loop, as on a full scan.
 
-    A second entry Kodi lists for the file of a known, still listed id is
-    skipped as ``duplicate`` before its details call too: the item loop
-    would skip it anyway, so fetching it on every library update is waste.
-    Episodes match on their numbers as well, since the episodes of a
-    multi-episode file share it. A re-added item is still fetched, since its
-    old id is no longer listed."""
+    A second entry Kodi lists for the file and identity of a known, still
+    listed id is skipped as ``duplicate`` before its details call too (after
+    the exclusion check, in the item loop's order): the item loop would skip
+    it anyway, so fetching it on every library update is waste. The
+    episodes of a multi-episode file share the file but not the numbers, and
+    a movie scraped twice under different ids is two items, so both are
+    still fetched; so is a re-added item, whose old id is no longer listed."""
     known = tracker.known_kodi_ids(media_type.name)
     listed = kodi.get_all_items(media_type, ids_only=True)
     id_field = media_type.kodi_id_field
-    kept_by_file = {
-        _entry_key(it): it.get(id_field) for it in listed
-        if it.get("file") and it.get(id_field) in known
-    }
+    kept_by_entry: dict[tuple[str, str], Any] = {}
+    for it in listed:
+        key = _entry_key(it, media_type)
+        if key is not None and it.get(id_field) in known:
+            kept_by_entry[key] = it.get(id_field)
     fresh: list[Any] = []
     excluded = 0
     for listed_item in listed:
@@ -1502,19 +1515,19 @@ def _new_items(
         if kodi_id in known:
             continue
         file_path = listed_item.get("file") or ""
-        key = _entry_key(listed_item)
-        if file_path and key in kept_by_file:
-            log.debug(
-                "Second Kodi entry for a tracked file, skipped",
-                event="scan.duplicate_file", kodi_id=kodi_id,
-                kept_kodi_id=kept_by_file[key],
-            )
-            stats["skipped"] += 1
-            stats["duplicate"] += 1
-            continue
         if (libraries.for_file(file_path) is not None
                 and libraries.included_for(file_path) is None):
             excluded += 1
+            continue
+        key = _entry_key(listed_item, media_type)
+        if key is not None and key in kept_by_entry:
+            log.debug(
+                "Second Kodi entry for a tracked file, skipped",
+                event="scan.duplicate_file", kodi_id=kodi_id,
+                kept_kodi_id=kept_by_entry[key],
+            )
+            stats["skipped"] += 1
+            stats["duplicate"] += 1
             continue
         fresh.append(kodi_id)
     stats["skipped"] += excluded

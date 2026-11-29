@@ -232,7 +232,7 @@ def test_build_properties_episode():
     assert "tagline" not in props
 
 
-def test_get_all_items_ids_only_asks_for_the_file_only(kodi_stubs):
+def test_get_all_items_ids_only_asks_for_the_file_and_ids(kodi_stubs):
     response = {
         "result": {
             "movies": [{"movieid": 1, "label": "Air"}],
@@ -245,7 +245,7 @@ def test_get_all_items_ids_only_asks_for_the_file_only(kodi_stubs):
     items = get_all_items(MOVIE, ids_only=True)
     assert items == [{"movieid": 1, "label": "Air"}]
     payload = json.loads(kodi_stubs["xbmc"].executeJSONRPC.call_args[0][0])
-    assert payload["params"]["properties"] == ["file"]
+    assert payload["params"]["properties"] == ["file", "uniqueid"]
 
 
 def test_get_all_items_ids_only_season_asks_for_no_properties(kodi_stubs):
