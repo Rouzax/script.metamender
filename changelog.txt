@@ -1,6 +1,39 @@
 MetaMender Changelog
 ====================
 
+v1.3.3 (unreleased)
+-------------------
+Improvements:
+  - Update now on an item without a TMDB, TheTVDB or IMDb id, for which
+    none could be found, says "Nothing to look up" instead of "No
+    changes".
+  - The service start line in the log carries the add-on's version.
+
+Bug Fixes:
+  - Episodes of a deleted show count as gone instead of unreachable at
+    every scan: the gone check now goes up to three folders above the
+    video file while each is missing, never to a share host or a
+    filesystem root.
+  - The name of a set MetaMender merged because all its movies belong to
+    the collection (possibly a set you made) still marks a later set
+    under that name as a duplicate, but no longer lets that set become
+    the one MetaMender looks after (and renames) when its own set is
+    gone. Such names are kept apart from TMDB's names in the tracker.
+  - Details, and Update now on the set, no longer call a duplicate set
+    "merged" when none of its movies would move (each was put there by
+    you, or its library does not have Movie sets ticked): it shows as
+    left alone.
+  - A scan after a library update no longer fetches the details of a
+    second Kodi entry for a file MetaMender already follows under
+    another entry; it is counted as a duplicate straight away. The
+    episodes of a multi-episode file are still fetched.
+  - The IMDb ratings update logs outcome=error, not success, when
+    reading the loaded dataset fails at the end.
+
+Internal:
+  - requirements-dev.txt pins the test and lint tools (with the Python
+    3.9 versions the suite runs on there); it is not in the add-on zip.
+
 v1.3.2 (2026-11-28)
 -------------------
 Improvements:
