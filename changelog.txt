@@ -1,6 +1,13 @@
 MetaMender Changelog
 ====================
 
+v1.3.4 (unreleased)
+-------------------
+Improvements:
+  - A scan after a library update no longer goes through the seasons of
+    shows in libraries you left out, which made it take about twice as
+    long as needed on a slow device.
+
 v1.3.3 (2026-11-29)
 -------------------
 Bug Fixes:
