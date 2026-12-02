@@ -140,3 +140,4 @@ feat/7d-provider-replacement.
 - [x] v1.3.1 (2026-11-26): movies in no set join their collection's set and missing sets are created; library pages per kind; the video file's runtime is left alone; Update now responds on slow devices
 - [x] v1.3.2 (2026-11-28): fixes from a production log review: daily scan no longer put off, fast library-update scans, Kodi refreshes restore MetaMender's values, deleted items count as gone, files listed twice
 - [x] v1.3.3 (2026-11-29): manual scans start from the beginning and check every item's local art; deleted shows' episodes count as gone, a missing library folder stays offline; merged sets never become the managed set; duplicate entries skipped before any lookup; "Nothing to look up" in Update now
+- [x] v1.3.4 (2026-12-02): the scan after a library update drops the seasons of shows in libraries left out before it starts
