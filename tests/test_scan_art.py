@@ -967,6 +967,43 @@ def test_season_listing_new_only_skips_known_seasons(
 
 
 @patch("resources.lib.data.kodi.update_item", return_value=True)
+@patch("resources.lib.providers.tmdb.fetch_season_posters")
+@patch("resources.lib.providers.tmdb.fetch_tvshow")
+def test_season_listing_new_only_drops_excluded_seasons_before_the_loop(
+    mock_show, mock_posters, mock_update, tmp_path, kodi_stubs
+):
+    """A season of a show in a library that is not included never gets a
+    tracker row, so every library-event scan lists it as new: it is counted
+    as excluded and dropped with the listing, with no per-season write."""
+    from dataclasses import replace
+
+    from resources.lib.data.libraries import LibraryConfig
+    from resources.lib.data.tracker import TrackerDB
+    mock_show.return_value = dict(_tmdb_tvshow_response(), season_air_dates={})
+    mock_posters.return_value = [_tmdb(SEASON_POSTER, "en")]
+    main = _libs(frozenset({"poster"})).libraries[0]
+    kids = replace(main, path="smb://server/kids/", label="Kids", included=False)
+    tracker = _make_tracker(tmp_path)
+    _register_show(tracker, tvdb_id="777", tmdb_id="55555")
+    tracker.commit()
+    kid_seasons = [_season(n, seasonid=80 + n, tvshowid=20, show_tmdb_id="66666",
+                           file="smb://server/kids/Kid Show/") for n in (1, 2)]
+
+    with patch("resources.lib.data.kodi.get_seasons_for_scan",
+               return_value=[*kid_seasons, _season(1)]), \
+            patch.object(TrackerDB, "update_last_seen") as stamp:
+        stats = run_scan(SEASON, tracker, LibraryConfig([main, kids]), "k",
+                         _make_settings(), show_id_map={10: "55555", 20: "66666"},
+                         new_only=True)
+    tracker.close()
+
+    assert [c.args[0] for c in mock_update.call_args_list] == [51]
+    assert stats["excluded"] == 2 and stats["skipped"] == 2
+    assert stats["processed"] == 1
+    assert not [c for c in stamp.call_args_list if "66666" in c.args[1]]
+
+
+@patch("resources.lib.data.kodi.update_item", return_value=True)
 @patch("resources.lib.providers.fanart.fetch_show_art")
 @patch("resources.lib.providers.tmdb.fetch_season_posters")
 @patch("resources.lib.providers.tmdb.fetch_tvshow")
