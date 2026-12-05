@@ -13,7 +13,7 @@
 # Python 3.9 and 3.10 (the add-on's floor and what OSMC runs) take the older
 # test pins; pytest 9 and Pillow 13 need a newer Python. Neither file ships
 # in the add-on zip (docker/scripts/stage.py builds it from an allow-list).
-pytest==9.1.1; python_version >= "3.11"
+pytest==9.2.0; python_version >= "3.11"
 pytest==8.4.2; python_version < "3.11"
 pytest-cov==7.1.0; python_version >= "3.11"
 pytest-xdist==3.8.0
