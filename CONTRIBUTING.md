@@ -80,8 +80,8 @@ An issue without a milestone has not been triaged yet. The label list lives in
   `from __future__ import annotations`), never in a type alias or an
   `isinstance` call evaluated at runtime. `tests/test_python_floor.py`
   checks this.
-- For the checks: `pytest`, `Pillow` (for the art tests), `ruff`, `pyflakes`
-  and `pyright`, installed from the hash-locked `requirements-dev.lock`
+- For the checks: `pytest` with `pytest-xdist`, `Pillow` (for the art
+  tests), `ruff`, `pyflakes` and `pyright`, installed from the hash-locked `requirements-dev.lock`
   (`pip install --require-hashes -r requirements-dev.lock`; see the header
   of `requirements-dev.txt`). Python 3.9 and 3.10 get the test tools only.
 - For the docs site: Zensical, installed from the hash-locked
@@ -91,6 +91,11 @@ An issue without a milestone has not been triaged yet. The label list lives in
 
 The unit tests run without Kodi: `tests/conftest.py` stubs Kodi's modules, and
 no test touches the network.
+
+pytest spreads the suite over every core (`-n auto` in `pyproject.toml`, from
+pytest-xdist, which the lock installs); add `-n 0` to run it in one process,
+for a debugger or a single quick test. A pytest without pytest-xdist stops
+with "unrecognized arguments: -n".
 
 ```bash
 python3 -m pytest tests/ -q

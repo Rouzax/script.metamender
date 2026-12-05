@@ -1,6 +1,9 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
+# -n auto spreads the suite over every core (pytest-xdist); pass -n 0 to
+# run it in one process, for a debugger or a single quick test.
+addopts = "-n auto"
 
 [tool.ruff]
 # Kodi 21 Omega runs Python 3.11 on the official builds, but builds that link
