@@ -62,7 +62,7 @@ FANART_ANSWER = {
 }
 
 
-def _ctx(art_source: str) -> _ScanCtx:
+def _ctx(art_source: str, fanart_answer: dict[str, Any]) -> _ScanCtx:
     return _ScanCtx(
         media_type=MOVIE, tracker=MagicMock(), breaker=CircuitBreaker(), pacer=_Pacer(0.0),
         tmdb_api_key="k", enabled_fields=frozenset({"poster"}), show_id_map={},
@@ -70,19 +70,19 @@ def _ctx(art_source: str) -> _ScanCtx:
         logged_once=set(), counts={}, schedule=(7,), rating_pref=0, text_order=0,
         fallback_order=0, imdb_ready=True, art_source=art_source,
         # The answer is cached, so resolve_art reads it without a request.
-        fanart_cache={("movie", "603"): FANART_ANSWER},
+        fanart_cache={("movie", "603"): fanart_answer},
     )
 
 
 def _resolve(field: str, art_source: str, folder: str, fallback: str, english: bool,
-             current: str = "") -> Any:
-    ctx = _ctx(art_source)
-    primary = _Primary(TMDB_RECORD, "603", None, None, False)
+             record: dict[str, Any], fanart_answer: dict[str, Any]) -> Any:
+    ctx = _ctx(art_source, fanart_answer)
+    primary = _Primary(record, "603", None, None, False)
     ids = _Ids("603", None, None, False)
     item: dict[str, Any] = {"title": "The Matrix"}
     sources = _TextSources(ctx, item, "tmdb:603", primary, ids, fallback)
     outcome, _provider = resolve_art(
-        ctx, sources, primary, ids, "tmdb:603", field, folder, fallback, current, english,
+        ctx, sources, primary, ids, "tmdb:603", field, folder, fallback, "", english,
     )
     return outcome.value
 
@@ -102,8 +102,21 @@ def test_choose_art_matches_resolve_art(field, art_source, folder, fallback, eng
     pick = choose_art(slot, TMDB_RECORD, lambda: FANART_ANSWER.get(
         "poster" if field == "keyart" else field, []))
 
-    expected = _resolve(field, art_source, folder, fallback, english)
+    expected = _resolve(field, art_source, folder, fallback, english, TMDB_RECORD, FANART_ANSWER)
     assert (pick.url if pick else None) == expected
+
+
+@pytest.mark.parametrize("english,expected", [(True, TMDB_EN), (False, None)])
+def test_choose_art_matches_resolve_art_english_last_resort(english, expected):
+    # No textless image and none in the folder language: only the English
+    # last resort has a candidate.
+    record = {"posters": [_tmdb(TMDB_EN, "en")]}
+    slot = SlotInputs("poster", "tmdb", "de-DE", "", "", english)
+
+    pick = choose_art(slot, record, list)
+
+    assert (pick.url if pick else None) == expected
+    assert _resolve("poster", "tmdb", "de-DE", "", english, record, {}) == expected
 
 
 def test_choose_art_transient_tmdb():
@@ -135,7 +148,7 @@ def _season_url(name: str, seconds: int) -> str:
         name, seconds)
 
 
-def test_season_tie_break_for_prefers_unused_poster():
+def test_season_tie_break_for_prefers_batch_with_other_seasons():
     # fanart.tv's uniqid holds the upload second: a poster uploaded with
     # another library season's poster belongs to the same batch.
     base = 0x60000000
@@ -195,6 +208,8 @@ def test_english_not_allowed_after_unlock_of_a_pick():
      "https://image.tmdb.org/t/p/w185/a.png"),
     ("clearlogo", "https://assets.fanart.tv/fanart/movies/1/hdmovielogo/b.png",
      "https://assets.fanart.tv/preview/movies/1/hdmovielogo/b.png"),
+    ("poster", "https://image.tmdb.org/t/p/w500/a.jpg",
+     "https://image.tmdb.org/t/p/w500/a.jpg"),
     ("banner", "https://example.com/fanart/c.jpg", "https://example.com/fanart/c.jpg"),
 ])
 def test_tile_url(field, url, expected):
