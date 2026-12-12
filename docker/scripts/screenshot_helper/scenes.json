@@ -294,8 +294,7 @@
   "details-choose-image": {
     "group": "details",
     "window": "script-metamender-artpicker.xml",
-    "kind": "artpicker",
-    "select_now": true
+    "kind": "artpicker"
   },
   "details-choose-image-wide": {
     "group": "details",

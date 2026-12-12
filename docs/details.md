@@ -123,7 +123,7 @@ Pressing it shows "Looking up images..." while MetaMender asks both sites;
 Back stops the lookup. While a scan is running it says "A scan is already
 running" and does nothing; try again when the scan is done.
 
-![The Choose image window for the poster of a movie set in a German library](screenshots/details/details-choose-image.png)
+![The Choose image window for the poster of a movie set in a German library: the German poster is MetaMender's pick](screenshots/details/details-choose-image.png)
 
 The window lists the images on the left, grouped by language in the order
 MetaMender tries them for the item's library: for a poster, the library's
