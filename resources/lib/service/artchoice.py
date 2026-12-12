@@ -12,6 +12,8 @@ Logging:
     Logger: 'details'
     Key events:
         - details.pick (INFO): The chosen image was written and locked
+        - details.pick_no_identity (INFO): The item has no tracker key;
+          nothing written
         - details.pick_changed (INFO): The slot's image or the item's
           identity changed since the picker opened; nothing written
         - details.pick_not_usable (WARNING): The chosen URL is not on TMDB's
@@ -29,10 +31,11 @@ import sqlite3
 from typing import Any, NamedTuple, Optional
 
 from resources.lib.data import kodi
-from resources.lib.data.libraries import LibraryConfig, load_libraries
+from resources.lib.data.localart import MISSING, local_art_state
 from resources.lib.data.media_types import SEASON, SET, MediaType
 from resources.lib.data.tracker import REASON_LOCKED, SlotState, TrackerDB
 from resources.lib.engine.art import (
+    LOCAL,
     USER_SOURCE_SUFFIX,
     WEB_FANART,
     WEB_TMDB,
@@ -44,7 +47,6 @@ from resources.lib.engine.artpick import written_fp_for
 from resources.lib.engine.protect import fingerprint
 from resources.lib.engine.scanctx import kodi_form
 from resources.lib.service import details
-from resources.lib.service.daemon import _get_sources_config_path
 from resources.lib.utils import get_logger
 
 log = get_logger('details')
@@ -54,6 +56,10 @@ CANCELLED = "cancelled"
 SCAN_RUNNING = "scan_running"
 # The slot's image or the item's identity changed since the picker opened.
 CHANGED = "changed"
+# The item has no tracker key (a season of a show without a TMDB id, a set
+# left alone with no history row): a lock would be a row every such item
+# shares.
+NO_IDENTITY = "no_identity"
 # The chosen URL is not on TMDB's or fanart.tv's image host.
 NOT_USABLE = "not_usable"
 # The bookkeeping could not be saved; Kodi was not written.
@@ -82,10 +88,6 @@ def _image(value: Any) -> str:
     return image_key(unwrap(kodi_form(value or "")))
 
 
-def _libraries() -> LibraryConfig:
-    return load_libraries(_get_sources_config_path()) or LibraryConfig()
-
-
 def _reread_keys(
     tracker: TrackerDB, opened: Opened, item: dict[str, Any]
 ) -> Optional[tuple[str, str]]:
@@ -93,7 +95,7 @@ def _reread_keys(
     them; None when the set is gone or the item is now a second Kodi entry
     whose rows belong to the other entry (Details offers no pick there)."""
     if opened.media_type is SET:
-        return details._enrich_set(tracker, _libraries(), item, opened.kodi_id)
+        return details._enrich_set(tracker, details._load_libraries(), item, opened.kodi_id)
     show_id_map: dict[int, str] = {}
     if opened.media_type is SEASON:
         show_id_map = details._enrich_season(item)
@@ -104,9 +106,24 @@ def _reread_keys(
     return identity, scan_identity
 
 
+def _is_ours(opened: Opened, item: dict[str, Any], current: Any, ours: Optional[str]) -> bool:
+    """The slot holds MetaMender's own last write, so the original from
+    before it stays. A local file that no longer exists never counts:
+    MetaMender never writes a local path, so a matching fingerprint is only
+    the record of an earlier refill that found nothing (as
+    scan._keep_originals)."""
+    if fingerprint(current) != ours:
+        return False
+    path = unwrap(current)
+    if classify(path) != LOCAL:
+        return True
+    media_path = "" if opened.media_type is SET else str(item.get("file") or "")
+    return local_art_state(path, media_path) != MISSING
+
+
 def _save_pick(
-    tracker: TrackerDB, opened: Opened, saved: SlotState, current: Any, fp: str,
-    provider: str,
+    tracker: TrackerDB, opened: Opened, saved: SlotState, item: dict[str, Any],
+    current: Any, fp: str, provider: str,
 ) -> bool:
     """Lock the slot and record the pick as MetaMender's written value, in
     one commit; False, with nothing kept, when any of it failed.
@@ -119,7 +136,7 @@ def _save_pick(
     try:
         ok = (
             tracker.set_locked(mt, ident, field, True)
-            and (fingerprint(current) == ours
+            and (_is_ours(opened, item, current, ours)
                  or tracker.keep_original(mt, ident, field, current))
             and tracker.set_written_fp(mt, ident, field, fp)
             and tracker.record_pick(mt, ident, field, fp, provider + USER_SOURCE_SUFFIX)
@@ -163,14 +180,19 @@ def write_pick(tracker: TrackerDB, opened: Opened, url: str, provider: str) -> s
     Kodi is re-read first: the picker may have been open while a scraper,
     the user or a scan changed the image or the item's identity, and the
     original kept is the image Kodi holds now. Returns PICKED, NOT_USABLE,
-    CHANGED (nothing written), SAVE_FAILED (nothing written) or KODI_REFUSED
-    (the bookkeeping put back as before the pick)."""
+    NO_IDENTITY, CHANGED or SAVE_FAILED (each with nothing written), or
+    KODI_REFUSED (the bookkeeping put back as before the pick)."""
     mt, field = opened.media_type, opened.field
     if classify(url) not in (WEB_TMDB, WEB_FANART):
         log.warning("The chosen image is not on a known image host",
                     event="details.pick_not_usable", identity=opened.identity,
                     media_type=mt.name, field=field, url=url)
         return NOT_USABLE
+    if not opened.identity:
+        log.info("Pick refused, the item has no tracker key",
+                 event="details.pick_no_identity", media_type=mt.name,
+                 item_id=opened.kodi_id, field=field)
+        return NO_IDENTITY
     item = kodi.get_item_by_id(mt, opened.kodi_id, art=True) or {}
     keys = _reread_keys(tracker, opened, item) if item else None
     if (keys != (opened.identity, opened.scan_identity)
@@ -182,7 +204,7 @@ def write_pick(tracker: TrackerDB, opened: Opened, url: str, provider: str) -> s
     saved = tracker.read_slot(mt.name, opened.identity, field)
     current = kodi_form(item.get(field) or "")
     fp = fingerprint(kodi_form(url))
-    if not _save_pick(tracker, opened, saved, current, fp, provider):
+    if not _save_pick(tracker, opened, saved, item, current, fp, provider):
         return SAVE_FAILED
     if kodi.update_item(opened.kodi_id, mt, opened.title, **{field: url}):
         log.info("Chosen image written and locked", event="details.pick",

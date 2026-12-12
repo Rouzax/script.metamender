@@ -344,6 +344,11 @@ def _enrich_season(item: dict[str, Any]) -> dict[int, str]:
     return show_id_map
 
 
+def _load_libraries() -> LibraryConfig:
+    """The library configuration, empty when none is saved."""
+    return load_libraries(_get_sources_config_path()) or LibraryConfig()
+
+
 def _enrich_set(
     tracker: TrackerDB, libraries: LibraryConfig, item: dict[str, Any], setid: int,
 ) -> tuple[str, str] | None:
@@ -481,7 +486,7 @@ class DetailsSession:
             return None
         settings = _load_settings()
         ui_language = settings["ui_language"]
-        libraries = load_libraries(_get_sources_config_path()) or LibraryConfig()
+        libraries = _load_libraries()
         show_id_map: dict[int, str] = {}
         if self.media_type is SEASON:
             show_id_map = _enrich_season(item)

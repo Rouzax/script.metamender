@@ -254,7 +254,7 @@ def test_kodi_refusal_rolls_back(db, db_path, prior):
 
 
 @pytest.mark.parametrize("failing", [
-    "keep_original", "set_written_fp", "record_pick", "record_field_reason", "commit",
+    "set_locked", "keep_original", "set_written_fp", "record_pick", "record_field_reason", "commit",
 ])
 def test_setter_failure_never_reaches_kodi(db, db_path, failing):
     if failing == "commit":
@@ -337,7 +337,7 @@ def test_set_identity_comes_from_the_set_planning(db, monkeypatch, keys, expecte
         return keys
 
     monkeypatch.setattr(artchoice.details, "_enrich_set", enrich)
-    monkeypatch.setattr(artchoice, "_libraries", lambda: libraries)
+    monkeypatch.setattr(artchoice.details, "_load_libraries", lambda: libraries)
     opened = Opened(SET, 3, "poster", "tmdb:10", "tmdb:10", NOW, "Heat Collection")
     item = {"setid": 3, "title": "Heat Collection", "poster": NOW}
     with patch.object(artchoice.kodi, "get_item_by_id", return_value=item), \
@@ -346,3 +346,56 @@ def test_set_identity_comes_from_the_set_planning(db, monkeypatch, keys, expecte
     assert result == expected
     assert seen == [(db, libraries, 3)]
     assert upd.called is (expected == artchoice.PICKED)
+
+
+def test_identity_less_items_are_refused(db):
+    """Seasons of a show without a TMDB id (and sets left alone with no
+    history row) have no tracker key; a lock would be one row they share."""
+    with patch.object(artchoice.kodi, "get_item_by_id") as read, \
+            patch.object(artchoice.kodi, "update_item") as upd, \
+            patch.object(artchoice, "log") as log:
+        for season_id in (30, 31):
+            opened = Opened(SEASON, season_id, "poster", "", "", NOW, "Season")
+            assert artchoice.write_pick(db, opened, CHOSEN, "tmdb") == \
+                artchoice.NO_IDENTITY
+    read.assert_not_called()
+    upd.assert_not_called()
+    assert log.info.call_args.kwargs["event"] == "details.pick_no_identity"
+    assert db._conn.execute("SELECT COUNT(*) FROM field_keep").fetchone()[0] == 0
+
+
+def test_lock_is_committed_before_kodi_is_written(db, db_path):
+    seen = []
+
+    def update(*args, **kwargs):
+        seen.append(_committed_keep(db_path))
+        return True
+
+    with patch.object(artchoice.kodi, "get_item_by_id", return_value=_item()), \
+            patch.object(artchoice.kodi, "update_item", side_effect=update):
+        assert artchoice.write_pick(db, _opened(), CHOSEN, "tmdb") == artchoice.PICKED
+    assert seen[0]["locked"] is True
+    assert seen[0]["written_fp"] == fingerprint(CHOSEN)
+
+
+@pytest.mark.parametrize("state, expected", [
+    (artchoice.MISSING, "smb://nas/movies/Heat/poster.jpg"),
+    ("exists", "https://example.org/before.jpg"),
+])
+def test_missing_local_file_is_kept_even_when_ours(db, monkeypatch, state, expected):
+    """A local file that no longer exists is always kept as the original,
+    as the scan keeps it: MetaMender never writes a local path, so a matching
+    fingerprint is only the record of a refill that found nothing."""
+    local = "smb://nas/movies/Heat/poster.jpg"
+    db.keep_original("movie", IDENT, "poster", "https://example.org/before.jpg")
+    db.set_written_fp("movie", IDENT, "poster", fingerprint(local))
+    db.commit()
+    asked = []
+    monkeypatch.setattr(artchoice, "local_art_state",
+                        lambda path, media: asked.append((path, media)) or state)
+
+    result, _ = _pick(db, item=_item(poster=local), opened=_opened(kodi_value=local))
+
+    assert result == artchoice.PICKED
+    assert asked == [(local, "/movies/Heat.mkv")]
+    assert db.get_keep("movie", IDENT)["poster"]["original"] == expected
