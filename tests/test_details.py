@@ -116,6 +116,62 @@ def test_no_restore_for_missing_local_original():
     assert details.can_restore("poster", nl_poster, fs, web)
 
 
+def test_restore_offered_for_a_local_original_a_pick_replaced():
+    """A pick keeps the image it replaced, an existing local file included:
+    that file can come back. A scan never replaces an existing local file,
+    so its kept local original is one that no longer exists."""
+    picked = "https://image.tmdb.org/t/p/original/pick.jpg"
+    keep = {"poster": {"has_original": True, "original": "smb://h/p.jpg",
+                       "written_fp": fingerprint(picked)}}
+    user = {"written_value": fingerprint(picked), "source": "tmdb:user"}
+    scan = {"written_value": fingerprint(picked), "source": "tmdb"}
+    assert details.can_restore("poster", picked, user, keep)
+    assert not details.can_restore("poster", picked, scan, keep)
+
+
+def _picked_over_local(db):
+    picked = "https://image.tmdb.org/t/p/original/pick.jpg"
+    db.set_locked("movie", IDENT, "poster", True)
+    db.keep_original("movie", IDENT, "poster", "smb://h/Heat/poster.jpg")
+    db.set_written_fp("movie", IDENT, "poster", fingerprint(picked))
+    db.record_pick("movie", IDENT, "poster", fingerprint(picked), "tmdb:user")
+    db.commit()
+    return {"poster": picked, "title": "Heat", "file": "smb://h/Heat/Heat.mkv"}
+
+
+def test_restore_puts_back_the_local_file_a_pick_replaced(db):
+    item = _picked_over_local(db)
+    with patch.object(details.kodi, "get_item_by_id", return_value=item), \
+            patch.object(details, "local_art_state", return_value="exists") as state, \
+            patch.object(details.kodi, "update_item", return_value=True) as upd:
+        assert details.restore_field(db, MOVIE, 7, IDENT, "poster") == details.RESTORED
+    state.assert_called_once_with("smb://h/Heat/poster.jpg", "smb://h/Heat/Heat.mkv")
+    assert upd.call_args.kwargs["poster"] == "smb://h/Heat/poster.jpg"
+    assert db.get_keep("movie", IDENT)["poster"]["locked"] is True
+
+
+def test_restore_writes_nothing_when_the_local_original_is_gone(db):
+    item = _picked_over_local(db)
+    before = db.get_field_status_map("movie", IDENT)["poster"]
+    with patch.object(details.kodi, "get_item_by_id", return_value=item), \
+            patch.object(details, "local_art_state", return_value="missing"), \
+            patch.object(details.kodi, "update_item", return_value=True) as upd:
+        result = details.restore_field(db, MOVIE, 7, IDENT, "poster")
+    assert result == details.ORIGINAL_GONE
+    upd.assert_not_called()
+    assert db.get_keep("movie", IDENT)["poster"]["locked"] is True
+    assert db.get_field_status_map("movie", IDENT)["poster"] == before
+
+
+def test_restore_of_web_art_does_not_check_files(db):
+    _setup(db, "poster", "https://example.org/p.jpg",
+           "https://image.tmdb.org/t/p/original/new.jpg")
+    with patch.object(details, "local_art_state") as state:
+        result, _ = _run(db, "poster", "https://image.tmdb.org/t/p/original/new.jpg")
+    assert result == details.RESTORED
+    state.assert_not_called()
+
+
 def test_no_original_is_not_restorable(db):
     db.set_written_fp("movie", IDENT, "plot", fingerprint("new plot"))
     db.commit()
@@ -695,6 +751,14 @@ def test_session_restore_episode_rekey_failure_tells_the_user(opened, monkeypatc
                         lambda *a, **k: details.EPISODES_NOT_MOVED)
     session.run_action(row, row.actions[0])
     assert opened["notes"] == [_PO_STRINGS[32605]]
+
+
+def test_session_restore_of_a_gone_local_file_says_so(opened, monkeypatch):
+    session, row = _restorable(opened)
+    monkeypatch.setattr(details, "restore_field",
+                        lambda *a, **k: details.ORIGINAL_GONE)
+    session.run_action(row, row.actions[0])
+    assert opened["notes"] == [_PO_STRINGS[32820]]
 
 
 def test_session_restore_of_a_rating_is_a_plain_no(opened, monkeypatch):

@@ -11,6 +11,8 @@ Logging:
           skipped, a scan is running
         - details.restored / details.restore_changed / details.restore_failed
           (cause=lock: the lock could not be saved; cause=kodi: Kodi refused)
+        - details.restore_gone (INFO): The local file a pick replaced is
+          gone, nothing restored
         - details.rekey_failed (WARNING): A show title was restored but its
           episode rows could not be re-keyed to it
         - details.unlocked (INFO): only once the unlock is committed
@@ -26,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 from resources.lib.data import kodi
 from resources.lib.data.identity import compute_identity
 from resources.lib.data.libraries import LibraryConfig, load_libraries, resolve_country
+from resources.lib.data.localart import MISSING, local_art_state
 from resources.lib.data.media_types import (
     EPISODE,
     MOVIE,
@@ -36,7 +39,13 @@ from resources.lib.data.media_types import (
 )
 from resources.lib.data.presets import load_preset
 from resources.lib.data.tracker import REASON_LOCKED, TrackerDB
-from resources.lib.engine.art import ART_FIELDS, LOCAL, classify, unwrap
+from resources.lib.engine.art import (
+    ART_FIELDS,
+    LOCAL,
+    USER_SOURCE_SUFFIX,
+    classify,
+    unwrap,
+)
 from resources.lib.engine.scan import candidate_fields, item_fields
 from resources.lib.engine.scanctx import holds_written_value
 from resources.lib.engine.sets import (
@@ -80,6 +89,7 @@ NOT_RESTORABLE = "not_restorable"
 LOCK_FAILED = "lock_failed"
 FAILED = "failed"
 EPISODES_NOT_MOVED = "episodes_not_moved"
+ORIGINAL_GONE = "original_gone"
 
 
 def can_restore(
@@ -88,16 +98,20 @@ def can_restore(
     """An original is kept and Kodi still holds MetaMender's own value.
 
     ``keep`` is the item's get_keep() map; scanctx.holds_written_value
-    decides whether the value is MetaMender's own. A kept local art file is
-    one that no longer exists (an existing one is never replaced), so
-    putting its path back would only break the art again.
+    decides whether the value is MetaMender's own. A local art file kept by
+    a scan is one that no longer exists (a scan never replaces an existing
+    one), so putting its path back would only break the art again. A pick
+    does replace existing local files, so a slot the user picked for may
+    restore its local original; restore_field checks the file is still
+    there, as checking a share while rows are built would stall the window.
     """
     if field in RESTORABLE_EXCLUDED:
         return False
     entry = keep.get(field) or {}
     if not entry.get("has_original"):
         return False
-    if field in ART_FIELDS and classify(unwrap(str(entry.get("original") or ""))) == LOCAL:
+    if field in ART_FIELDS and classify(unwrap(str(entry.get("original") or ""))) == LOCAL \
+            and not str(fs.get("source") or "").endswith(USER_SOURCE_SUFFIX):
         return False
     return holds_written_value(field, current, fs, entry)
 
@@ -113,7 +127,9 @@ def restore_field(
     unprotected; a lock that cannot be saved writes nothing. Returns
     RESTORED, NOT_RESTORABLE (a rating field, nothing written), CHANGED
     (nothing written), LOCK_FAILED (nothing written), FAILED (Kodi refused
-    the write; the lock is put back as it was) or EPISODES_NOT_MOVED (a show
+    the write; the lock is put back as it was), ORIGINAL_GONE (the local
+    file a pick replaced no longer exists; nothing written) or
+    EPISODES_NOT_MOVED (a show
     title was restored, but its episode rows keep the old key and start
     over at the next scan). Provenance is left alone: the field now holds
     the original, not a value MetaMender wrote.
@@ -130,6 +146,14 @@ def restore_field(
             media_type=media_type.name, field=field,
         )
         return CHANGED
+    original = keep[field]["original"]
+    if field in ART_FIELDS and _local_original_gone(media_type, item, original):
+        log.info(
+            "Restore refused, the original image file is gone",
+            event="details.restore_gone", identity=identity,
+            media_type=media_type.name, field=field,
+        )
+        return ORIGINAL_GONE
     was_locked = bool(keep[field].get("locked"))
     if not _save_lock(tracker, media_type, identity, field, True):
         log.warning(
@@ -138,7 +162,6 @@ def restore_field(
             media_type=media_type.name, field=field, cause="lock",
         )
         return LOCK_FAILED
-    original = keep[field]["original"]
     current_title = str(item.get("title") or "")
     if not kodi.update_item(kodi_id, media_type, current_title, **{field: original}):
         log.warning(
@@ -172,6 +195,18 @@ def restore_field(
         media_type=media_type.name, field=field,
     )
     return RESTORED
+
+
+def _local_original_gone(media_type: MediaType, item: dict[str, Any], original: Any) -> bool:
+    """The kept original is a local file that is provably gone. A share that
+    cannot be read does not count: the file may well come back with it. A
+    set has no video of its own, so only the art's folder is asked (as
+    scan._check_local_art)."""
+    path = unwrap(str(original or ""))
+    if classify(path) != LOCAL:
+        return False
+    media_path = "" if media_type is SET else str(item.get("file") or "")
+    return local_art_state(path, media_path) == MISSING
 
 
 def _commit_reason(
@@ -636,6 +671,8 @@ class DetailsSession:
             notify(lang(32590))  # Nothing was restored: the item changed
         elif result == NOT_RESTORABLE:
             notify(lang(32606))  # This field has no original to restore
+        elif result == ORIGINAL_GONE:
+            notify(lang(32820))  # The original image file is gone
         elif result == EPISODES_NOT_MOVED:
             notify(lang(32605))  # The episodes' records could not follow
         elif result == LOCK_FAILED:

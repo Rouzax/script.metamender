@@ -1882,3 +1882,7 @@ msgstr ""
 msgctxt "#32819"
 msgid "MetaMender does not track this item yet, so it cannot keep a chosen image."
 msgstr ""
+
+msgctxt "#32820"
+msgid "The original image file is gone, so there is nothing to restore."
+msgstr ""

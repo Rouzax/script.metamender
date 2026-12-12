@@ -97,7 +97,7 @@ from fanart.tv**, **Image from another website**, **Local image file**,
 
 **Restore original** puts the earlier art back and locks the
 field, as for text. It is not offered when the earlier art was a local file
-that no longer exists.
+that no longer exists, except after a pick (see [Choose image](#choose-image)).
 
 Art that changed outside MetaMender, by your hand or another add-on, is
 locked with a padlock and the reason **Changed outside MetaMender, left as
@@ -164,7 +164,11 @@ After a pick:
 
 - **Restore original** puts back the image from before MetaMender changed
   the slot, and keeps the slot locked. Picking again does not change which
-  image that is: it is never one of your earlier picks.
+  image that is: it is never one of your earlier picks. When that image was
+  a local file, such as a `poster.jpg` beside the video, MetaMender checks
+  the file is still there when you press the button. If it is gone, nothing
+  changes and a notification says "The original image file is gone, so
+  there is nothing to restore."; the slot keeps your pick and stays locked.
 - **Let MetaMender update this again** unlocks the slot: the next scan
   (or **Update now**) may replace your image with MetaMender's own pick.
 - **Choose image** again replaces your pick with another one.
