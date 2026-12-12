@@ -10,7 +10,7 @@ Logging: none (the session logs what it does).
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, cast
 
@@ -164,27 +164,30 @@ def details_properties(rows: list[DetailRow], focused: int) -> dict[str, str]:
     return props
 
 
-def press_row_action(session: SessionLike, row: DetailRow | None, control_id: int) -> bool:
-    """Run the action behind the row's button ``control_id``. False when the
-    button has none, so there is nothing to reload."""
+def press_row_action(session: SessionLike, row: DetailRow | None, control_id: int) -> str | None:
+    """Run the action behind the row's button ``control_id`` and return it.
+    None when the button has none, so there is nothing to reload."""
     index = list(_ACTION_BUTTONS).index(control_id)
     if row is None or index >= len(row.actions):
-        return False
+        return None
     action = row.actions[index]
     if action == ACTION_CHOOSE:
         session.choose_image(row)
     else:
         session.run_action(row, action)
-    return True
+    return action
 
 
-def fallback_focus(focus_id: int, get_property: Callable[[str], str | None]) -> int | None:
-    """Update now, when the focused row button lost its action on a reload
-    and so is hidden; None to leave the focus where it is."""
-    prop = _ACTION_BUTTONS.get(focus_id)
-    if prop is not None and not get_property(prop):
-        return UPDATE_NOW
-    return None
+def focus_after_action(key: str, action: str, row: DetailRow | None) -> int:
+    """The button to focus once the reload after ``action`` on row ``key``
+    has selected ``row``. The buttons are positional and an action changes
+    which ones the row has, so the control that was pressed may now carry
+    another action (after a pick, the first button becomes Restore and the
+    one after it the unlock). Focus follows the action itself; when the row
+    no longer has it, it goes to Update now."""
+    if row is not None and row.key == key and action in row.actions:
+        return list(_ACTION_BUTTONS)[row.actions.index(action)]
+    return UPDATE_NOW
 
 
 def header_properties(heading: str, sub: str) -> dict[str, str]:
@@ -248,22 +251,21 @@ class DetailsWindow(xbmcgui.WindowXMLDialog):
             return self.entries[position].row
         return None
 
-    def _reload(self) -> None:
-        """Read the item again after a change, keeping the selected row."""
+    def _reload(self) -> bool:
+        """Read the item again after a change, keeping the selected row.
+        False when the window closed instead."""
         row = self._selected()
         view = self.session.reload()
         if view is None:
             # The item left the library or could not be read; the session
             # has told the user which.
             self.close()
-            return
+            return False
         self.view = view
         for key, value in header_properties(view.heading, view.sub).items():
             self.setProperty(key, value)
         self._fill(row.key if row else None)
-        focus = fallback_focus(self.getFocusId(), self.getProperty)
-        if focus is not None:
-            self.setFocusId(focus)
+        return True
 
     def onAction(self, action: Any) -> None:
         action_id = action.getId()
@@ -288,9 +290,11 @@ class DetailsWindow(xbmcgui.WindowXMLDialog):
         elif controlId == UPDATE_NOW:
             self.session.update_now()
             self._reload()
-        elif controlId in _ACTION_BUTTONS and press_row_action(
-                self.session, self._selected(), controlId):
-            self._reload()
+        elif controlId in _ACTION_BUTTONS:
+            row = self._selected()
+            action = press_row_action(self.session, row, controlId)
+            if row is not None and action is not None and self._reload():
+                self.setFocusId(focus_after_action(row.key, action, self._selected()))
 
 
 def show_details_window(session: SessionLike, view: ViewLike) -> None:

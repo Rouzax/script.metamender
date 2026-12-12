@@ -16,8 +16,8 @@ from resources.lib.ui.details_window import (
     UPDATE_NOW,
     details_properties,
     entry_properties,
-    fallback_focus,
     first_field_position,
+    focus_after_action,
     header_properties,
     list_entries,
     press_row_action,
@@ -158,9 +158,9 @@ class _Session:
 
 def test_each_button_runs_its_own_action():
     session = _Session()
-    assert press_row_action(session, _PICKED, ROW_ACTION)
-    assert press_row_action(session, _PICKED, ROW_ACTION_2)
-    assert press_row_action(session, _PICKED, ROW_ACTION_3)
+    assert press_row_action(session, _PICKED, ROW_ACTION) == "restore"
+    assert press_row_action(session, _PICKED, ROW_ACTION_2) == "unlock"
+    assert press_row_action(session, _PICKED, ROW_ACTION_3) == "choose"
     assert session.calls == [("run", "poster", "restore"), ("run", "poster", "unlock"),
                              ("choose", "poster")]
 
@@ -168,18 +168,33 @@ def test_each_button_runs_its_own_action():
 def test_a_button_without_an_action_does_nothing():
     session = _Session()
     plot = _rows()[1]
-    assert not press_row_action(session, plot, ROW_ACTION_2)
-    assert not press_row_action(session, None, ROW_ACTION)
+    assert press_row_action(session, plot, ROW_ACTION_2) is None
+    assert press_row_action(session, None, ROW_ACTION) is None
     assert session.calls == []
 
 
-def test_focus_leaves_a_button_that_emptied_on_reload():
-    props = {"MM.RowAction": "Restore original", "MM.RowAction2": "", "MM.RowAction3": ""}
-    assert fallback_focus(ROW_ACTION_2, props.get) == UPDATE_NOW
-    assert fallback_focus(ROW_ACTION_3, props.get) == UPDATE_NOW
-    assert fallback_focus(ROW_ACTION, props.get) is None
-    assert fallback_focus(UPDATE_NOW, props.get) is None
-    assert fallback_focus(ROW_ACTION, {"MM.RowAction": ""}.get) == UPDATE_NOW
+# The poster before a pick, and after it: the pick adds Restore and the
+# unlock, so Choose image moves from the first button to the third.
+_UNPICKED = DetailRow("poster", "Poster", "", "", "Poster", [], ("choose",))
+
+
+def test_focus_follows_the_pressed_action_to_its_new_button():
+    assert focus_after_action("poster", "choose", _PICKED) == ROW_ACTION_3
+    assert focus_after_action("poster", "restore", _PICKED) == ROW_ACTION
+    assert focus_after_action("poster", "choose", _UNPICKED) == ROW_ACTION
+
+
+def test_focus_goes_to_update_now_when_the_action_is_gone():
+    # Restore after a pick leaves only Choose image: Restore is gone.
+    assert focus_after_action("poster", "restore", _UNPICKED) == UPDATE_NOW
+    assert focus_after_action("poster", "unlock", _UNPICKED) == UPDATE_NOW
+
+
+def test_focus_goes_to_update_now_when_the_row_is_not_the_pressed_one():
+    # The reload selected another row (the pressed one is gone), or none.
+    assert focus_after_action("fanart", "choose", _PICKED) == UPDATE_NOW
+    assert focus_after_action("poster", "choose", None) == UPDATE_NOW
+
 
 def test_ids_row_has_no_value_box_and_keeps_its_note():
     props = details_properties(_rows(), 0)
