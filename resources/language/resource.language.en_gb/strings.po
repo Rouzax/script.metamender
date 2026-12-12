@@ -1880,7 +1880,7 @@ msgid "Something went wrong. Nothing was changed."
 msgstr ""
 
 msgctxt "#32819"
-msgid "MetaMender does not track this item yet, so it cannot keep a chosen image."
+msgid "MetaMender does not track this item, so it cannot keep a chosen image."
 msgstr ""
 
 msgctxt "#32820"
