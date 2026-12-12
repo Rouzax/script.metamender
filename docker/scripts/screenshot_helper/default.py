@@ -144,7 +144,10 @@ class _DemoSession:
     def update_now(self) -> None:
         pass
 
-    def run_action(self, row) -> None:
+    def run_action(self, row, action) -> None:
+        pass
+
+    def choose_image(self, row) -> None:
         pass
 
 

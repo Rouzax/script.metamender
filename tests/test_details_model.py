@@ -10,7 +10,14 @@ import pytest
 from resources.lib.data.media_types import EPISODE, MOVIE, SEASON, SET, TVSHOW
 from resources.lib.engine.protect import fingerprint
 from resources.lib.ui import details_model
-from resources.lib.ui.details_model import ACTION_KEEP, ACTION_RESTORE, build_rows, header_line
+from resources.lib.ui.details_model import (
+    ACTION_CHOOSE,
+    ACTION_KEEP,
+    ACTION_RESTORE,
+    ACTION_UNLOCK,
+    build_rows,
+    header_line,
+)
 
 _ROOT = Path(__file__).resolve().parent.parent
 _PO = (_ROOT / "resources/language/resource.language.en_gb/strings.po").read_text()
@@ -176,12 +183,12 @@ def test_locked_field_offers_unlock_and_restorable_offers_restore():
                         "locked": True, "written_fp": fingerprint("Het gouden uur")}},
     ))
     assert rows["title"].group == "left"
-    assert rows["title"].action == "unlock"
+    assert rows["title"].actions == ("unlock",)
     assert rows["title"].hint == "locked"
     assert "locked" in dict(rows["title"].lines)["Why"]
-    assert rows["plot"].action == "restore"
-    assert rows["runtime"].action == "keep"  # no original kept
-    assert rows["ids"].action == ""
+    assert rows["plot"].actions == ("restore",)
+    assert rows["runtime"].actions == ("keep",)  # no original kept
+    assert rows["ids"].actions == ()
 
 
 def test_ratings_never_offer_restore():
@@ -190,7 +197,7 @@ def test_ratings_never_offer_restore():
                          "written_fp": None}},
     )
     rating = _by_key(rows)["rating"]
-    assert rating.action == ""
+    assert rating.actions == ()
     assert rating.group == "updated"
     assert "votes" not in _by_key(rows)
     assert dict(rating.lines)[""] == "7.4 (1234 votes)"
@@ -256,7 +263,7 @@ def test_never_checked_item():
     assert all(
         dict(r.lines)["Why"] == "Not checked by MetaMender yet." for r in fields
     )
-    assert all(r.action != "restore" for r in rows)
+    assert all("restore" not in r.actions for r in rows)
     assert "votes" not in {r.key for r in rows}
     assert header_line(None, {}, "Dutch") == "Dutch folder · not checked by MetaMender yet"
 
@@ -285,7 +292,7 @@ def test_unlocked_field_is_due_at_the_next_scan():
         title = _by_key(_rows(fs_map={"title": fs}, keep={"title": unlocked}))["title"]
         assert title.group == "waiting"
         assert title.hint == "next scan"
-        assert title.action != "restore"
+        assert "restore" not in title.actions
         lines = dict(title.lines)
         assert lines["Next check"] == "at the next scan"
         assert lines["Why"] == (
@@ -333,7 +340,7 @@ def test_value_changed_since_metamenders_update_is_left_as_it_is():
     lines = dict(plot.lines)
     assert lines["Why"] == "Changed since MetaMender's update (your edit or a re-scrape)."
     assert "From" not in lines and "Replaced" not in lines
-    assert plot.action != "restore"
+    assert "restore" not in plot.actions
 
 
 def test_ids_say_how_a_number_match_found_them():
@@ -380,7 +387,7 @@ def test_blank_written_by_an_unfilled_refill_is_not_metamenders():
     ))
     plot = rows["plot"]
     assert plot.group != "updated"
-    assert plot.action != "restore"
+    assert "restore" not in plot.actions
     assert "From" not in dict(plot.lines)
 
 
@@ -395,7 +402,7 @@ def test_blanked_final_field_is_filled_again_at_the_next_scan():
     assert lines["Next check"] == "at the next scan"
     assert lines["Why"] == ("Kodi lost MetaMender's value (a refresh or a re-scrape), "
                             "so the next scan fills it again.")
-    assert plot.action != "restore"
+    assert "restore" not in plot.actions
 
 
 def test_unmanaged_field_promises_no_next_scan():
@@ -439,7 +446,7 @@ def test_refilled_placeholder_is_not_metamenders():
                         "locked": False, "written_fp": held}},
     ))["title"]
     assert title.group != "updated"
-    assert title.action != "restore"
+    assert "restore" not in title.actions
     # The placeholder is the scraper's, not TMDB's.
     assert dict(title.lines)["From"] == "your scraper"
     assert title.hint != "changed"
@@ -467,18 +474,82 @@ def test_a_lockable_field_offers_keep_this_value():
     as it is; a restorable one offers Restore (which locks too), a locked
     one the unlock, a rating nothing."""
     rows = _by_key(_rows())
-    assert rows["title"].action == "keep"
-    assert rows["director"].action == "keep"
-    assert rows["plot"].action == "restore"
-    assert rows["rating"].action == ""
+    assert rows["title"].actions == ("keep",)
+    assert rows["director"].actions == ("keep",)
+    assert rows["plot"].actions == ("restore",)
+    assert rows["rating"].actions == ()
     locked = _by_key(_rows(keep={"title": {"locked": True}}))
-    assert locked["title"].action == "unlock"
+    assert locked["title"].actions == ("unlock",)
 
+
+
+_POSTER = "https://image.tmdb.org/t/p/original/a.jpg"
+
+
+def _keep(original, written, locked):
+    return {"original": original, "has_original": True, "locked": locked,
+            "written_fp": fingerprint(written)}
+
+
+def test_locked_restorable_offers_restore_and_unlock():
+    rows = _by_key(_rows(keep={"plot": _keep("An English plot", PLOT, True)}))
+    assert rows["plot"].actions == (ACTION_RESTORE, ACTION_UNLOCK)
+
+
+def test_locked_not_restorable_offers_unlock():
+    # Kodi no longer holds MetaMender's value, so there is nothing to restore.
+    rows = _by_key(_rows(keep={"plot": _keep("An English plot", "another plot", True)}))
+    assert rows["plot"].actions == (ACTION_UNLOCK,)
+
+
+def test_picked_art_row_actions():
+    keep = {"poster": _keep("https://example.org/old.jpg", _POSTER, True)}
+    row = _art_rows({"poster": _POSTER}, fs={"source": "tmdb:user"}, keep=keep,
+                    media_type=MOVIE, field="poster")
+    assert row.actions == (ACTION_RESTORE, ACTION_UNLOCK, ACTION_CHOOSE)
+
+
+def test_unlocked_restorable_unchanged():
+    keep = {"poster": _keep("https://example.org/old.jpg", _POSTER, False)}
+    row = _art_rows({"poster": _POSTER}, keep=keep, media_type=MOVIE, field="poster")
+    assert row.actions == (ACTION_RESTORE, ACTION_CHOOSE)
+    assert _by_key(_rows())["plot"].actions == (ACTION_RESTORE,)
+
+
+def test_thumb_has_no_choose():
+    row = _art_rows({"thumb": _POSTER})
+    assert row.actions == (ACTION_KEEP,)
+    assert row.image == ""
+
+
+def test_second_entry_rows_have_no_actions():
+    item = {"title": "T", "poster": _POSTER, "fanart": _POSTER}
+    rows = build_rows(MOVIE, item, {}, {}, {}, TODAY, fields=["poster", "fanart", "plot"],
+                      second_entry=True)
+    assert [r.actions for r in rows] == [()] * len(rows)
+
+
+def test_chosen_by_you_label():
+    row = _art_rows({"fanart": "https://assets.fanart.tv/fanart/x.jpg"},
+                    fs={"source": "fanart:user"}, media_type=MOVIE, field="fanart")
+    assert dict(row.lines)["From"] == "fanart.tv (chosen by you)"
+    assert row.hint == "fanart.tv"
+    # Checked before the English last resort label.
+    assert details_model._from_text("poster", "tmdb:user", {"from_fallback": 1},
+                                    "Dutch") == "TMDB (chosen by you)"
+
+
+def test_art_row_carries_image():
+    row = _art_rows({"poster": _POSTER}, media_type=MOVIE, field="poster")
+    assert row.image == _POSTER
+    empty = _art_rows({"poster": ""}, media_type=MOVIE, field="poster")
+    assert empty.image == ""
+    assert _by_key(_rows())["plot"].image == ""
 
 def test_a_field_the_scan_does_not_manage_offers_no_keep():
     rows = _by_key(_rows(managed=["plot", "rating", "votes", "runtime", "firstaired",
                                   "title", "writer"]))
-    assert rows["director"].action == ""
+    assert rows["director"].actions == ()
 
 
 def test_only_a_locked_field_row_is_marked_locked():
@@ -636,11 +707,11 @@ def test_replaced_text_for_local_original():
     row = _art_rows({"poster": "https://image.tmdb.org/t/p/original/a.jpg"},
                     keep=keep, media_type=MOVIE, field="poster")
     assert dict(row.lines)["Replaced"] == "was a local file that no longer exists"
-    assert row.action == ACTION_KEEP
+    assert row.actions == (ACTION_KEEP, ACTION_CHOOSE)
     keep["poster"]["original"] = "https://example.org/old.jpg"
     row = _art_rows({"poster": "https://image.tmdb.org/t/p/original/a.jpg"},
                     keep=keep, media_type=MOVIE, field="poster")
-    assert row.action == ACTION_RESTORE
+    assert row.actions == (ACTION_RESTORE, ACTION_CHOOSE)
 
 
 # ---------------------------------------------------------------------------
@@ -732,7 +803,7 @@ def test_runtime_kodi_takes_from_the_file():
     assert lines["Why"] == (
         "Kodi shows the length of the video file itself, so MetaMender leaves the runtime alone.")
     assert "Next check" not in lines and "From" not in lines
-    assert runtime.action == ""
+    assert runtime.actions == ()
 
 
 def test_runtime_from_file_reason_without_a_file_length():

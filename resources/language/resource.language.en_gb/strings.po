@@ -1766,3 +1766,11 @@ msgstr ""
 msgctxt "#32790"
 msgid "Nothing to look up for {}: no TMDB, TheTVDB or IMDb id found"
 msgstr ""
+
+msgctxt "#32791"
+msgid "{} (chosen by you)"
+msgstr ""
+
+msgctxt "#32792"
+msgid "Choose image"
+msgstr ""

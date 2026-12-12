@@ -563,25 +563,25 @@ class DetailsSession:
         reports the result itself."""
         actions.update_now(self.dbtype, str(self.kodi_id))
 
-    def run_action(self, row: DetailRow) -> None:
-        """The row's button: restore the original, keep the value as it is,
-        or unlock the field, each under the scan lock. A running scan writes the tracker for long
-        stretches, so the press says so at once rather than waiting on the
-        database."""
+    def run_action(self, row: DetailRow, action: str) -> None:
+        """One of the row's buttons: restore the original, keep the value as
+        it is, or unlock the field, each under the scan lock. A running scan
+        writes the tracker for long stretches, so the press says so at once
+        rather than waiting on the database."""
         from resources.lib.ui.details_model import (
             ACTION_KEEP,
             ACTION_RESTORE,
             ACTION_UNLOCK,
         )
 
-        if row.action not in (ACTION_RESTORE, ACTION_UNLOCK, ACTION_KEEP):
+        if action not in (ACTION_RESTORE, ACTION_UNLOCK, ACTION_KEEP):
             return
         if not acquire_scan_lock():
             log.info("A scan is already running, skipping the action",
-                     event="details.locked", action=row.action, field=row.key)
+                     event="details.locked", action=action, field=row.key)
             notify(lang(32344))  # A scan is already running
             return
-        if row.action == ACTION_KEEP:
+        if action == ACTION_KEEP:
             tracker = None
             kept = LOCK_FAILED
             try:
@@ -596,7 +596,7 @@ class DetailsSession:
             if kept != KEPT:
                 notify(lang(32627))  # Could not save the lock
             return
-        if row.action == ACTION_UNLOCK:
+        if action == ACTION_UNLOCK:
             tracker = None
             unlocked = False
             try:
@@ -636,6 +636,10 @@ class DetailsSession:
             notify(lang(32595))  # Could not lock the field, nothing restored
         elif result == FAILED:
             notify(lang(32591))  # Kodi did not accept the restore
+
+    def choose_image(self, row: DetailRow) -> None:
+        """The row's Choose image button; the art picker service opens the picker."""
+        return
 
 
 def open_details(dbtype: str, dbid: str) -> None:

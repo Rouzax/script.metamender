@@ -10,12 +10,14 @@ Logging: none (the session logs what it does).
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol, cast
 
 import xbmcgui
 
 from resources.lib.ui.details_model import (
+    ACTION_CHOOSE,
     ACTION_KEEP,
     ACTION_RESTORE,
     ACTION_UNLOCK,
@@ -29,8 +31,17 @@ from resources.lib.utils import get_addon, lang
 _XML = "script-metamender-details.xml"
 ROW_LIST = 50
 ROW_ACTION = 31
+ROW_ACTION_2 = 34
+ROW_ACTION_3 = 35
 UPDATE_NOW = 32
 CLOSE = 33
+# The row's buttons in order, each with the property that labels it; an
+# empty label hides the button.
+_ACTION_BUTTONS = {
+    ROW_ACTION: "MM.RowAction",
+    ROW_ACTION_2: "MM.RowAction2",
+    ROW_ACTION_3: "MM.RowAction3",
+}
 
 _ACTION_PREVIOUS_MENU = 10
 _ACTION_NAV_BACK = 92
@@ -38,7 +49,9 @@ _ACTION_NAV_BACK = 92
 _UPWARD = frozenset({3, 5, 104})      # up, page up, wheel up
 _DOWNWARD = frozenset({4, 6, 105})    # down, page down, wheel down
 
-_ACTION_LABELS = {ACTION_RESTORE: 32586, ACTION_UNLOCK: 32587, ACTION_KEEP: 32626}
+_ACTION_LABELS = {
+    ACTION_RESTORE: 32586, ACTION_UNLOCK: 32587, ACTION_KEEP: 32626, ACTION_CHOOSE: 32792,
+}
 # The grey of a label in the right pane's "label  text" lines.
 _LABEL_COLOUR = "FF7D8592"
 
@@ -66,7 +79,8 @@ class SessionLike(Protocol):
 
     def reload(self) -> ViewLike | None: ...
     def update_now(self) -> None: ...
-    def run_action(self, row: DetailRow) -> None: ...
+    def run_action(self, row: DetailRow, action: str) -> None: ...
+    def choose_image(self, row: DetailRow) -> None: ...
 
 
 def list_entries(rows: list[DetailRow]) -> list[ListEntry]:
@@ -126,16 +140,43 @@ def _row_lines(row: DetailRow) -> tuple[str, str]:
 
 
 def details_properties(rows: list[DetailRow], focused: int) -> dict[str, str]:
-    """The right pane's window properties for ``rows[focused]``."""
+    """The right pane's window properties for ``rows[focused]``: one button
+    label per action, in order, and the art preview of an art row."""
     row = rows[focused]
     value, lines = _row_lines(row)
-    action = _ACTION_LABELS.get(row.action)
-    return {
+    props = {
         "MM.RowTitle": row.title,
         "MM.RowValue": value,
         "MM.RowLines": lines,
-        "MM.RowAction": lang(action) if action else "",
+        "MM.RowImage": row.image,
     }
+    for index, prop in enumerate(_ACTION_BUTTONS.values()):
+        label = _ACTION_LABELS.get(row.actions[index]) if index < len(row.actions) else None
+        props[prop] = lang(label) if label else ""
+    return props
+
+
+def press_row_action(session: SessionLike, row: DetailRow | None, control_id: int) -> bool:
+    """Run the action behind the row's button ``control_id``. False when the
+    button has none, so there is nothing to reload."""
+    index = list(_ACTION_BUTTONS).index(control_id)
+    if row is None or index >= len(row.actions):
+        return False
+    action = row.actions[index]
+    if action == ACTION_CHOOSE:
+        session.choose_image(row)
+    else:
+        session.run_action(row, action)
+    return True
+
+
+def fallback_focus(focus_id: int, get_property: Callable[[str], str | None]) -> int | None:
+    """Update now, when the focused row button lost its action on a reload
+    and so is hidden; None to leave the focus where it is."""
+    prop = _ACTION_BUTTONS.get(focus_id)
+    if prop is not None and not get_property(prop):
+        return UPDATE_NOW
+    return None
 
 
 def header_properties(heading: str, sub: str) -> dict[str, str]:
@@ -212,8 +253,9 @@ class DetailsWindow(xbmcgui.WindowXMLDialog):
         for key, value in header_properties(view.heading, view.sub).items():
             self.setProperty(key, value)
         self._fill(row.key if row else None)
-        if not self.getProperty("MM.RowAction") and self.getFocusId() == ROW_ACTION:
-            self.setFocusId(UPDATE_NOW)
+        focus = fallback_focus(self.getFocusId(), self.getProperty)
+        if focus is not None:
+            self.setFocusId(focus)
 
     def onAction(self, action: Any) -> None:
         action_id = action.getId()
@@ -238,11 +280,9 @@ class DetailsWindow(xbmcgui.WindowXMLDialog):
         elif controlId == UPDATE_NOW:
             self.session.update_now()
             self._reload()
-        elif controlId == ROW_ACTION:
-            row = self._selected()
-            if row is not None and row.action:
-                self.session.run_action(row)
-                self._reload()
+        elif controlId in _ACTION_BUTTONS and press_row_action(
+                self.session, self._selected(), controlId):
+            self._reload()
 
 
 def show_details_window(session: SessionLike, view: ViewLike) -> None:

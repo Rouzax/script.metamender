@@ -137,7 +137,7 @@ def test_details_scenes_focus_rows_their_demo_item_has(demo):
         focused = [r for r in rows if r.key == scene["focus"]]
         assert focused, name
         if scene.get("button"):
-            assert focused[0].action, f"{name}: the focused row has no button"
+            assert focused[0].actions, f"{name}: the focused row has no button"
 
 
 def test_movie_set_demo_preset_builds_title_row(demo):
@@ -148,7 +148,7 @@ def test_movie_set_demo_preset_builds_title_row(demo):
     rows = {r.key: r for r in build_rows(media_type, item, item_row, fs_map, keep,
                                          demo.TODAY, language=language)}
     title = rows["title"]
-    assert title.group == "updated" and title.action == "restore"
+    assert title.group == "updated" and title.actions == ("restore",)
     ids = [text for _, text in rows["ids"].lines]
     assert any("moved here from" in text for text in ids)
 

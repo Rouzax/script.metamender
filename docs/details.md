@@ -155,7 +155,7 @@ notice than one with no plot.
 
 A field can be **locked**: MetaMender then leaves it alone, in scans, in
 Update now and after a settings change. There are two ways to lock one, and
-the button under the field shows the one that applies.
+the buttons under the field show the ones that apply.
 
 ### Keep this value
 
@@ -182,7 +182,9 @@ trailer or tagline you do not want.
 
 A locked field has a padlock beside it in the list, and shows **Let
 MetaMender update this again**. That removes the lock; MetaMender checks the
-field at the next scan and may update it again.
+field at the next scan and may update it again. A locked field that still
+holds the value MetaMender wrote also keeps **Restore original**, which puts
+the old value back and leaves the field locked.
 
 ![A locked field, with the way to unlock it](screenshots/details/details-unlock.png)
 
