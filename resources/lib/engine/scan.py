@@ -392,6 +392,18 @@ def _item_title(item: dict[str, Any], media_type: MediaType) -> str:
     return item.get("title", "")
 
 
+def item_kodi_ids(
+    item: dict[str, Any], media_type: MediaType,
+) -> tuple[str | None, str | None, str | None, str | None]:
+    """(tmdb, imdb, tvdb, untyped) ids as Kodi gives them: a season has its
+    show's, a set its collection's TMDB id."""
+    if media_type is SEASON:
+        return item.get("show_tmdb_id"), None, item.get("show_tvdb_id"), None
+    if media_type is SET:
+        return item.get("collection_id"), None, None, None
+    return extract_ids(item)
+
+
 def _extract_fields(
     provider_data: dict[str, Any],
     gap_fields: list[str],
@@ -1953,14 +1965,7 @@ def run_scan(
                 media_type=media_type.name, source_path=file_path,
             )
 
-        # Extract external IDs; a season has its show's, a set its
-        # collection's TMDB id.
-        if media_type is SEASON:
-            kodi_ids = (item.get("show_tmdb_id"), None, item.get("show_tvdb_id"), None)
-        elif media_type is SET:
-            kodi_ids = (item.get("collection_id"), None, None, None)
-        else:
-            kodi_ids = extract_ids(item)
+        kodi_ids = item_kodi_ids(item, media_type)
         # An episode without ids of its own can still be matched by its
         # number under the show (engine/numbermatch.py).
         if not any(kodi_ids) and media_type.name != "episode":

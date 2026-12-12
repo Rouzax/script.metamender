@@ -7,10 +7,11 @@ the scan reads them, without the scan's bookkeeping (first-seen
 fingerprints, local art checks). The scan lock is taken only around the
 write, never while the picker is open.
 
-All of the pick's bookkeeping (lock, kept original, written fingerprint,
-written value and source, reason) is one transaction committed before Kodi
-is written, so Kodi never holds a pick the tracker does not protect; when
-Kodi refuses, every column is put back as it was, so a fingerprint of an
+All of the pick's bookkeeping (the item's row when no scan made one yet,
+lock, kept original, written fingerprint, written value and source, reason)
+is one transaction committed before Kodi is written, so Kodi never holds a
+pick the tracker does not protect; when Kodi refuses, every column is put
+back as it was and a row the pick made goes again, so a fingerprint of an
 image Kodi never took cannot make MetaMender's own earlier write look
 foreign to the next scan. A pick never moves the maturity clock.
 
@@ -65,7 +66,12 @@ from resources.lib.engine.artpick import (
     written_fp_for,
 )
 from resources.lib.engine.protect import fingerprint
-from resources.lib.engine.scan import _image_languages, candidate_fields
+from resources.lib.engine.scan import (
+    _image_languages,
+    _item_title,
+    candidate_fields,
+    item_kodi_ids,
+)
 from resources.lib.engine.scanctx import LANGUAGE_FIELDS, kodi_form
 from resources.lib.engine.sets import set_nfo_state
 from resources.lib.providers.languages import tmdb_language
@@ -170,12 +176,23 @@ def _save_pick(
 
     The image being replaced is kept as the original by the scan's rule
     (scan._keep_originals): unless it is MetaMender's own last write, whose
-    original from before that write stays."""
+    original from before that write stays.
+
+    An item no scan has tracked gets its items row here, or the pick's
+    source would have nowhere to go: Details would not name the pick nor
+    offer to restore a local original. The row holds only the title and the
+    ids Kodi gives, as the scan stores them, and no Kodi id: a library
+    update scan selects items by an unknown Kodi id, and the row must still
+    be taken up as a new item's."""
     mt, ident, field = opened.media_type.name, opened.identity, opened.field
     ours = written_fp_for(saved.keep or {}, saved.status or {})
+    tmdb_id, imdb_id, tvdb_id, _untyped = item_kodi_ids(item, opened.media_type)
     try:
         ok = (
-            tracker.set_locked(mt, ident, field, True)
+            (saved.tracked or tracker.upsert_item(
+                mt, ident, title=_item_title(item, opened.media_type),
+                tmdb_id=tmdb_id, imdb_id=imdb_id, tvdb_id=tvdb_id) != -1)
+            and tracker.set_locked(mt, ident, field, True)
             and (_is_ours(opened, item, current, ours)
                  or tracker.keep_original(mt, ident, field, current))
             and tracker.set_written_fp(mt, ident, field, fp)

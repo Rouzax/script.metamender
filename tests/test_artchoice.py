@@ -12,11 +12,13 @@ from resources.lib.data.nfo import NFO, NO_NFO, UNREACHABLE
 from resources.lib.data.tracker import REASON_LOCKED, TrackerDB
 from resources.lib.engine.art import Poster
 from resources.lib.engine.protect import fingerprint
-from resources.lib.service import artchoice
+from resources.lib.service import artchoice, details
 from resources.lib.service.artfetch import SITE_NONE, SITE_OK, Candidates, SiteAnswer
 from resources.lib.service.artchoice import Opened
+from resources.lib.ui import details_model
 from resources.lib.ui.artpicker_model import PickerRow
-from resources.lib.ui.details_model import DetailRow
+from resources.lib.ui.details_model import ACTION_RESTORE, DetailRow
+from tests import test_details_model as model_tests
 
 IDENT = "tmdb:949"
 NOW = "https://image.tmdb.org/t/p/original/now.jpg"
@@ -112,18 +114,86 @@ def test_pick_from_fanart_records_its_source(db):
     assert db.get_field_status_map("movie", IDENT)["poster"]["source"] == "fanart:user"
 
 
-def test_pick_untracked_item_only_keep_row(db_path):
+LOCAL_POSTER = "smb://nas/movies/Heat/poster.jpg"
+
+
+def test_pick_on_an_untracked_item_creates_its_row(db_path, monkeypatch):
+    """The pick creates the item row the scan has not made yet, with only
+    what the scan would store from Kodi, and the slot's status row with the
+    clock untouched: Details then names the pick and can restore the local
+    original."""
     tracker = TrackerDB(db_path)
     try:
-        result, upd = _pick(tracker)
-        assert result == artchoice.PICKED
-        upd.assert_called_once()
-        keep = tracker.get_keep("movie", IDENT)["poster"]
-        assert keep["locked"] is True
-        assert keep["written_fp"] == fingerprint(CHOSEN)
-        assert keep["original"] == NOW
-        assert tracker._conn.execute(
+        result, upd = _pick(tracker, item=_item(LOCAL_POSTER, uniqueid={
+            "tmdb": "949", "imdb": "tt0113277"}), opened=_opened(LOCAL_POSTER),
+            provider="fanart")
+    finally:
+        tracker.close()
+    assert result == artchoice.PICKED
+    upd.assert_called_once()
+
+    other = TrackerDB(db_path)
+    try:
+        row = other.get_item("movie", IDENT)
+        fs_map = other.get_field_status_map("movie", IDENT)
+        keep = other.get_keep("movie", IDENT)
+    finally:
+        other.close()
+    assert row is not None
+    assert (row["title"], row["tmdb_id"], row["imdb_id"], row["tvdb_id"]) == (
+        "Heat", "949", "tt0113277", None)
+    # Like an item the scan has never seen: no Kodi id (a library update
+    # scan still selects it as new), never scanned, never confirmed present.
+    assert row["kodi_id"] is None
+    assert row["last_scanned"] is None and row["last_seen"] is None
+    assert (row["status"], row["attempt_count"], row["cycle_processed"]) == ("pending", 0, 0)
+    assert set(fs_map) == {"poster"}
+    fs = fs_map["poster"]
+    assert fs["fetch_count"] == 0
+    assert fs["next_retry"] is None and fs["settings_fp"] is None
+    assert fs["fallback_checks"] == 0
+    assert fs["written_value"] == fingerprint(CHOSEN)
+    assert fs["source"] == "fanart:user"
+    assert fs["last_reason"] == REASON_LOCKED
+    assert keep["poster"]["original"] == LOCAL_POSTER
+    assert keep["poster"]["locked"] is True
+
+    assert details.can_restore("poster", CHOSEN, fs, keep)
+    monkeypatch.setattr(details_model, "lang", lambda i: model_tests._STRINGS.get(i, ""))
+    rows = details_model.build_rows(MOVIE, _item(CHOSEN), row, fs_map, keep, "2026-12-12",
+                      language="Dutch", fields=["poster"])
+    poster = next(r for r in rows if r.key == "poster")
+    assert dict(poster.lines)["From"] == "fanart.tv (chosen by you)"
+    assert poster.actions[0] == ACTION_RESTORE
+    assert details_model.header_line(row, fs_map, "").endswith("not checked by MetaMender yet")
+
+
+def test_kodi_refusal_on_an_untracked_item_leaves_no_row(db_path):
+    tracker = TrackerDB(db_path)
+    try:
+        result, upd = _pick(tracker, write=False)
+    finally:
+        tracker.close()
+    assert result == artchoice.KODI_REFUSED
+    upd.assert_called_once()
+    other = TrackerDB(db_path)
+    try:
+        assert other.get_item("movie", IDENT) is None
+        assert other.get_keep("movie", IDENT) == {}
+        assert other._conn.execute(
             "SELECT COUNT(*) FROM field_status").fetchone()[0] == 0
+    finally:
+        other.close()
+
+
+def test_a_failed_save_on_an_untracked_item_leaves_no_row(db_path):
+    tracker = TrackerDB(db_path)
+    try:
+        with patch.object(tracker, "record_field_reason", return_value=False):
+            result, upd = _pick(tracker)
+        assert result == artchoice.SAVE_FAILED
+        upd.assert_not_called()
+        assert tracker.get_item("movie", IDENT) is None
     finally:
         tracker.close()
 

@@ -2089,3 +2089,56 @@ def test_missing_other_art_is_filled(mock_movie, mock_fanart, mock_update, tmp_p
     tracker.close()
 
     assert _written(mock_update, "landscape") == FANART_NL
+
+
+# ---------------------------------------------------------------------------
+# A pick on an item no scan has tracked yet
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("new_only", [False, True])
+@patch("resources.lib.data.kodi.update_item", return_value=True)
+@patch("resources.lib.providers.tmdb.fetch_movie")
+def test_scan_after_a_pick_on_an_untracked_item(
+    mock_movie, mock_update, new_only, tmp_path, kodi_stubs,
+):
+    """The row the pick created is taken up like a new item's (a library
+    update scan still selects it), and the picked poster stays locked and
+    unsampled."""
+    from resources.lib.service import artchoice
+    from resources.lib.service.artchoice import Opened
+
+    local = "smb://server/movies/poster.jpg"
+    item = _movie(local)
+    identity = compute_identity(item, MOVIE)
+    tracker = _make_tracker(tmp_path)
+    opened = Opened(MOVIE, item["movieid"], "poster", identity, identity, local,
+                    item["title"])
+    with patch.object(artchoice.kodi, "get_item_by_id", return_value=dict(item)), \
+            patch.object(artchoice.kodi, "update_item", return_value=True):
+        assert artchoice.write_pick(tracker, opened, NL_POSTER, "tmdb") == artchoice.PICKED
+
+    picked = dict(item, poster=NL_POSTER)
+    mock_movie.side_effect = _movie_fetch([_tmdb(EN_POSTER, "nl")])
+    libs = _libs(frozenset({"poster", "plot"}), _DUTCH)
+    if new_only:
+        with patch("resources.lib.data.kodi.get_all_items",
+                   return_value=[{"movieid": item["movieid"]}]), \
+                patch("resources.lib.engine.scan.get_item_by_id",
+                      return_value=dict(picked)):
+            run_scan(MOVIE, tracker, libs, "k", _make_settings(), new_only=True)
+    else:
+        _scan_movies(tracker, libs, [picked])
+    fs_map = _fs(tracker, MOVIE, item)
+    row = tracker.get_item("movie", identity)
+    locked = tracker.locked_fields("movie", identity)
+    tracker.close()
+
+    assert _written(mock_update, "plot") == "Great movie"
+    assert _written(mock_update, "poster") is None
+    assert "poster" in locked
+    assert _count(fs_map, "poster") == 0
+    assert fs_map["poster"]["source"] == "tmdb:user"
+    assert _count(fs_map, "plot") == 1
+    assert row["kodi_id"] == item["movieid"]
+    assert row["last_seen"] is not None

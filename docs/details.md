@@ -158,7 +158,9 @@ top of the right side, with its details under it:
 Select an image and choose **Use this image**. MetaMender writes it to
 Kodi and locks the slot, so no scan replaces it. The row then shows the
 padlock, and **From** says "TMDB (chosen by you)" or "fanart.tv (chosen by
-you)". **Close** or Back changes nothing.
+you)". **Close** or Back changes nothing. This works on an item
+MetaMender has not checked yet too: its first scan then handles the other
+fields as for any new item and leaves your image alone.
 
 After a pick:
 

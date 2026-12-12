@@ -1603,10 +1603,33 @@ def test_record_pick_leaves_the_clock_alone(tmp_path):
     assert before["fetch_count"] == 3 and before["fallback_checks"] == 2
 
 
-def test_record_pick_untracked_writes_nothing(tmp_path):
+def test_record_pick_untracked_fails_and_writes_nothing(tmp_path):
     db = TrackerDB(str(tmp_path / "backfill.db"))
-    assert db.record_pick("movie", "Nope", "poster", "fp1", "x") is True
+    assert db.record_pick("movie", "Nope", "poster", "fp1", "x") is False
     assert db._conn.execute("SELECT COUNT(*) FROM field_status").fetchone()[0] == 0
+
+
+def test_read_slot_tells_whether_the_item_is_tracked(tmp_path):
+    db = _tracked(tmp_path)
+    assert db.read_slot("movie", "Heat (1995)", "poster").tracked is True
+    assert db.read_slot("movie", "Nope", "poster").tracked is False
+
+
+def test_write_back_removes_an_item_row_the_pick_created(tmp_path):
+    db = _tracked(tmp_path)
+    saved = db.read_slot("movie", "New (2020)", "poster")
+    db.upsert_item("movie", "New (2020)", "New")
+    db.set_locked("movie", "New (2020)", "poster", True)
+    db.record_pick("movie", "New (2020)", "poster", "fp1", "fanart:user")
+    db.record_field_reason("movie", "New (2020)", "poster", "locked")
+    assert db.write_back_slot("movie", "New (2020)", "poster", saved) is True
+    db.commit()
+    assert db.get_item("movie", "New (2020)") is None
+    assert db.get_keep("movie", "New (2020)") == {}
+    assert db._conn.execute(
+        "SELECT COUNT(*) FROM field_status").fetchone()[0] == len(
+        db.get_field_status_map("movie", "Heat (1995)"))
+    assert db.get_item("movie", "Heat (1995)") is not None
 
 
 def test_write_back_removes_a_created_keep_row(tmp_path):
