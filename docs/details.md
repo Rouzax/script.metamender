@@ -184,6 +184,7 @@ Instead of the window, a notification says:
 | The images could not be fetched. Try again later. | TMDB or fanart.tv could not be reached, and the other had no images. |
 | No images were found for this item. | The sites answered, but have no image of this type for the item. |
 | TMDB rejected the API key. Check the TMDB API key setting. | Check the key under [TMDB](settings.md#tmdb) on the **Providers** tab of the settings. |
+| No TMDB API key configured | No TMDB API key is set, so TMDB was not asked, and fanart.tv had no images. Enter your key under [TMDB](settings.md#tmdb) on the **Providers** tab of the settings. |
 | This item has no TMDB or fanart.tv id to look images up with. | MetaMender knows none of the ids the sites are asked with: TMDB's id, for a show or season TheTVDB's, for a movie set its TMDB collection. Scans look ids up, so this can change after the next one. |
 | MetaMender does not track this item, so it cannot keep a chosen image. | For example a season of a show without a TMDB id, or a movie set MetaMender has never managed. |
 | Item not found | The item or movie set is no longer in Kodi's library, for example because it was removed while the Details window was open. |
@@ -191,7 +192,7 @@ Instead of the window, a notification says:
 
 When only one site answered, the window still opens with that site's
 images, and a line under the heading says which site could not be reached
-(or that TMDB rejected the key).
+(or that TMDB rejected the key, or that no TMDB key is set).
 
 After **Use this image**, nothing is changed and a notification says why
 when a scan started while the window was open ("A scan is already

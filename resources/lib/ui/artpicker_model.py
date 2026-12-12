@@ -42,6 +42,7 @@ from resources.lib.engine.scanctx import kodi_form
 from resources.lib.service.artfetch import (
     SITE_DOWN,
     SITE_KEY,
+    SITE_NO_KEY,
     SITE_NONE,
     Candidates,
     SiteAnswer,
@@ -53,6 +54,7 @@ MESSAGE_FETCH_FAILED = 32802
 MESSAGE_NO_IMAGES = 32803
 MESSAGE_TMDB_KEY = 32804
 MESSAGE_NO_IDS = 32805
+MESSAGE_NO_TMDB_KEY = 32346
 
 _WITHOUT_TEXT = 32794
 _OTHER_LANGUAGE = 32795
@@ -85,7 +87,7 @@ _WIDE_FIELDS = frozenset({"fanart", "banner", "landscape", "clearlogo"})
 _LANGUAGE_CODE = re.compile(r"[a-z]{2}")
 
 _NOT_SERVED = SiteAnswer(SITE_NONE, None)
-_FAILED = (SITE_DOWN, SITE_KEY)
+_FAILED = (SITE_DOWN, SITE_KEY, SITE_NO_KEY)
 
 
 class PickerInputs(NamedTuple):
@@ -247,6 +249,8 @@ def build_picker(
         notes.append(lang(_TMDB_DOWN))
     elif tmdb.status == SITE_KEY:
         notes.append(lang(MESSAGE_TMDB_KEY))
+    elif tmdb.status == SITE_NO_KEY:
+        notes.append(lang(MESSAGE_NO_TMDB_KEY))
     incomplete = bool(notes)
     if rule.order == ORDER_TEXTLESS_ONLY:
         notes.append(lang(_TEXTLESS_ONLY))
@@ -287,6 +291,8 @@ def build_picker(
     if not count:
         if tmdb.status == SITE_KEY:
             return MESSAGE_TMDB_KEY
+        if tmdb.status == SITE_NO_KEY:
+            return MESSAGE_NO_TMDB_KEY
         if incomplete:
             return MESSAGE_FETCH_FAILED
         return MESSAGE_NO_IMAGES

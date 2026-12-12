@@ -47,6 +47,8 @@ SITE_DOWN = "down"
 # TMDB rejected the API key. fanart.tv's key is the add-on's own and
 # optional, so its rejection is SITE_DOWN.
 SITE_KEY = "key"
+# No TMDB API key is set, so TMDB was not asked.
+SITE_NO_KEY = "no_key"
 
 _POLL_SEC = 0.1
 
@@ -207,9 +209,13 @@ def fetch_candidates(
     """Both sites' candidates for ``field``. Polls every 0.1 s until both
     have answered, ``should_stop()`` is true (``cancelled``) or ``deadline``
     seconds pass; a site still out then is SITE_DOWN and its late answer is
-    dropped. TMDB is not asked for a fanart.tv-only type."""
+    dropped. TMDB is not asked for a fanart.tv-only type, nor without an API
+    key (SITE_NO_KEY)."""
     tmdb_fetch = None if field in FANART_ONLY_FIELDS else _tmdb_fetch(
         media_type, ids, image_languages, tmdb_language, api_key)
+    no_key = tmdb_fetch is not None and not api_key
+    if no_key:
+        tmdb_fetch = None
     fanart_fetch = _fanart_fetch(media_type, ids, fanart_client_key)
     tmdb_key = TMDB_IMAGES.get(field, "")
     jobs: dict[str, tuple[Callable[[], Any], Callable[[Any], Any]]] = {}
@@ -255,6 +261,8 @@ def fetch_candidates(
         got = dict(answers)
 
     def outcome(site: str) -> SiteAnswer:
+        if site == "tmdb" and no_key:
+            return SiteAnswer(SITE_NO_KEY, None)
         if site not in jobs:
             return _NOT_ASKED
         return got.get(site, _DOWN)

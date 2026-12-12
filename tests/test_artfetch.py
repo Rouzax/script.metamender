@@ -17,6 +17,7 @@ from resources.lib.service import artfetch
 from resources.lib.service.artfetch import (
     SITE_DOWN,
     SITE_KEY,
+    SITE_NO_KEY,
     SITE_NONE,
     SITE_OK,
     PickIds,
@@ -281,6 +282,22 @@ def test_fanart_only_field_skips_tmdb() -> None:
     tmdb.fetch_movie.assert_not_called()
     assert result.tmdb == (SITE_NONE, None)
     assert result.fanart.status == SITE_OK
+
+
+def test_no_tmdb_key_skips_tmdb() -> None:
+    with patch(_TMDB) as tmdb, patch(_FANART) as fanart:
+        fanart.fetch_movie_art.return_value = {"poster": [_FANART_POSTER]}
+        result = _fetch(MOVIE, _MOVIE_IDS, api_key="")
+    tmdb.fetch_movie.assert_not_called()
+    assert result.tmdb == (SITE_NO_KEY, None)
+    assert result.fanart.status == SITE_OK
+
+
+def test_no_tmdb_key_is_not_reported_for_a_fanart_only_field() -> None:
+    with patch(_TMDB), patch(_FANART) as fanart:
+        fanart.fetch_movie_art.return_value = {"banner": [_FANART_POSTER]}
+        result = _fetch(MOVIE, _MOVIE_IDS, field="banner", api_key="")
+    assert result.tmdb == (SITE_NONE, None)
 
 
 def test_pick_ids_fills_missing_ids_from_the_tracker() -> None:

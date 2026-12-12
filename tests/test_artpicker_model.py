@@ -28,6 +28,7 @@ from resources.lib.providers import fanart
 from resources.lib.service.artfetch import (
     SITE_DOWN,
     SITE_KEY,
+    SITE_NO_KEY,
     SITE_NONE,
     SITE_OK,
     Candidates,
@@ -38,6 +39,7 @@ from resources.lib.ui.artpicker_model import (
     MESSAGE_FETCH_FAILED,
     MESSAGE_NO_IDS,
     MESSAGE_NO_IMAGES,
+    MESSAGE_NO_TMDB_KEY,
     MESSAGE_TMDB_KEY,
     PickerInputs,
     PickerView,
@@ -59,6 +61,7 @@ _NAMES = {"nl": "Dutch", "en": "English", "de": "German"}
 
 # Notes and reasons (strings 32804 to 32813).
 _NOTE_TMDB_KEY = "#32804"
+_NOTE_NO_TMDB_KEY = "#32346"
 _NOTE_FANART_DOWN = "#32806"
 _NOTE_TMDB_DOWN = "#32807"
 _NOTE_TEXTLESS_ONLY = "#32808"
@@ -367,6 +370,7 @@ def _transient_choose(slot: SlotInputs, record: Any, _fanart: Any) -> Any:
     ({"tmdb": _DOWN}, False, _NOTE_TMDB_DOWN),
     ({"fanart_answer": _DOWN}, False, _NOTE_FANART_DOWN),
     ({"tmdb": SiteAnswer(SITE_KEY, None)}, False, _NOTE_TMDB_KEY),
+    ({"tmdb": SiteAnswer(SITE_NO_KEY, None)}, False, _NOTE_NO_TMDB_KEY),
     ({}, True, _NOTE_FANART_DOWN),
     ({"verdict": GATE_CHANGED}, False, "#32810"),
     ({"verdict": GATE_LOCAL}, False, "#32811"),
@@ -374,7 +378,7 @@ def _transient_choose(slot: SlotInputs, record: Any, _fanart: Any) -> Any:
     ({"nfo_unknown": True}, False, "#32813"),
     ({"locked": True}, False, "#32809"),
     ({"unmanaged": True}, False, "#32817"),
-], ids=["tmdb_down", "fanart_down", "tmdb_key", "transient", "changed", "local",
+], ids=["tmdb_down", "fanart_down", "tmdb_key", "no_tmdb_key", "transient", "changed", "local",
         "protected", "nfo_unknown", "locked", "unmanaged"])
 def test_no_marker_reasons(kwargs, transient, note):
     # The fanart.tv poster wins on both sites' answers, so it depends on
@@ -440,15 +444,24 @@ def test_fanart_callable_reads_the_slot_type():
              SiteAnswer(SITE_NONE, {"clearlogo": []})), MESSAGE_NO_IMAGES),
     (_inputs(tmdb=SiteAnswer(SITE_KEY, None), fanart_answer=SiteAnswer(SITE_NONE, None)),
      MESSAGE_TMDB_KEY),
+    (_inputs(tmdb=SiteAnswer(SITE_NO_KEY, None), fanart_answer=SiteAnswer(SITE_NONE, None)),
+     MESSAGE_NO_TMDB_KEY),
 ], ids=["no_ids", "banner_fanart_down", "clearlogo_one_down", "both_down", "both_empty",
-        "tmdb_key"])
+        "tmdb_key", "no_tmdb_key"])
 def test_messages(inputs, message):
     assert build_picker(inputs, _lang, _language_name) == message
 
 
 def test_message_ids():
-    assert (MESSAGE_FETCH_FAILED, MESSAGE_NO_IMAGES, MESSAGE_TMDB_KEY, MESSAGE_NO_IDS) == (
-        32802, 32803, 32804, 32805)
+    assert (MESSAGE_FETCH_FAILED, MESSAGE_NO_IMAGES, MESSAGE_TMDB_KEY, MESSAGE_NO_IDS,
+            MESSAGE_NO_TMDB_KEY) == (32802, 32803, 32804, 32805, 32346)
+
+
+def test_no_tmdb_key_lists_fanart_with_note():
+    view = _view(_inputs(tmdb=SiteAnswer(SITE_NO_KEY, None)))
+
+    assert {r.provider for r in _rows(view)} == {"fanart"}
+    assert view.notes == [_NOTE_NO_TMDB_KEY]
 
 
 def test_fanart_down_lists_tmdb_with_note():
