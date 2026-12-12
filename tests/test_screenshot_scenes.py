@@ -9,9 +9,12 @@ from __future__ import annotations
 import json
 import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
+
+from resources.lib.ui.artpicker_window import picker_entries
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = ROOT / "resources" / "skins" / "Default" / "1080i"
@@ -174,6 +177,14 @@ def _strings():
     return lambda i: strings.get(i, "")
 
 
+def _picker_rows_on_screen() -> int:
+    """How many list entries the picker shows at once: its list's height
+    over its item height (script-metamender-artpicker.xml)."""
+    root = ET.parse(WINDOWS / "script-metamender-artpicker.xml").getroot()
+    lst = root.find(".//control[@id='50']")
+    return int(lst.findtext("height")) // int(lst.find("itemlayout").get("height"))
+
+
 _LANGUAGES = {"de": "German", "en": "English"}
 
 
@@ -201,6 +212,10 @@ def test_picker_scenes_show_groups_and_their_markers(demo):
             assert [row.url for row in rows if row.now] == [demo.DRAGON_POSTER]
             assert sum(row.pick for row in rows) == 1, name
             assert not any(row.now and row.pick for row in rows), name
+            # The pick is on the first screen; Now may be below it.
+            entries = picker_entries(view)
+            pick = next(i for i, e in enumerate(entries) if e.row is not None and e.row.pick)
+            assert pick < _picker_rows_on_screen(), name
             assert view.notes == [], name
         assert all(classify(row.url) == WEB_FANART and "/preview/" in row.tile
                    for row in rows), name

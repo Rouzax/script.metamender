@@ -131,11 +131,11 @@ MetaMender tries them for the item's library: for a poster, the library's
 without text; for fanart, images without text come first. **English** is
 listed too, even where MetaMender itself uses English only to fill empty
 art: as the last group, or in its own place when English is the library's,
-the folder's or the fallback language. Key art never has text, so it has only the group without
-text. Each row names the site and its score: TMDB's rating and number of
-votes, or the number of likes on fanart.tv. The right side shows the
-selected image large, with its language and, for fanart.tv, whether it is
-HD or SD.
+the folder's or the fallback language. Key art never has text, so it has
+only the group without text. Each row names the site and its score: TMDB's
+rating and number of votes, or the number of likes on fanart.tv. The right
+side shows the selected image large, with its language and, for fanart.tv,
+whether it is HD or SD.
 
 Two markers help you choose:
 
