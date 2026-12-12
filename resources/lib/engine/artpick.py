@@ -156,6 +156,23 @@ def choose_art(slot: SlotInputs, tmdb_record: Any, fanart: Callable[[], Any]) ->
     )
 
 
+def fanart_slot_images(
+    answer: Any, field: str, media_type: str, season: Optional[int],
+) -> list[Poster]:
+    """The candidates one art slot has in fanart.tv's whole answer (None
+    when it had nothing): a movie's or set's by Kodi art key, a season's
+    from its show's season posters, any other item's from its show's art.
+    ``media_type`` is a MediaType name. The scan and the picker both read
+    the answer here, so the picker lists the scan's own candidates."""
+    answer = answer or {}
+    key = FANART_KEYS.get(field, field)
+    if media_type in ("movie", "set"):
+        return list(answer.get(key) or [])
+    if media_type == "season":
+        return list((answer.get("seasons") or {}).get(season) or [])
+    return list((answer.get("show") or {}).get(key) or [])
+
+
 def season_tie_break_for(
     answer: Optional[dict[str, Any]], season: int, show_seasons: list[int],
 ) -> Callable[[Poster], int]:

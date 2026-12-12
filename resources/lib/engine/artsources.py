@@ -22,9 +22,9 @@ from resources.lib.engine.art import (
     is_placeholder_art,
 )
 from resources.lib.engine.artpick import (
-    FANART_KEYS,
     SlotInputs,
     choose_art,
+    fanart_slot_images,
     season_tie_break_for,
 )
 from resources.lib.engine.chain import TRANSIENT, FieldOutcome
@@ -66,8 +66,9 @@ def _fanart_images(
     no id to ask with), or TRANSIENT. One answer per item serves all its art
     types; a season's posters come from its show's answer, so one call
     covers the show and all its seasons."""
-    key = FANART_KEYS.get(field, field)
-    if ctx.media_type.name == "set":
+    media_type = ctx.media_type.name
+    season = int(item.get("season", 0) or 0) if media_type == "season" else None
+    if media_type == "set":
         # fanart.tv serves a collection's art on the movies endpoint, under
         # the collection's TMDB id.
         collection_id = primary.tmdb_id
@@ -80,8 +81,10 @@ def _fanart_images(
             ),
             identity,
         )
-        return answer if answer is TRANSIENT else (answer or {}).get(key) or []
-    if ctx.media_type.name == "movie":
+        if answer is TRANSIENT:
+            return TRANSIENT
+        return fanart_slot_images(answer, field, media_type, season)
+    if media_type == "movie":
         tmdb_id, imdb_id = primary.tmdb_id, primary.imdb_id
         if not (tmdb_id or imdb_id):
             return []
@@ -92,7 +95,9 @@ def _fanart_images(
             ),
             identity,
         )
-        return answer if answer is TRANSIENT else (answer or {}).get(key) or []
+        if answer is TRANSIENT:
+            return TRANSIENT
+        return fanart_slot_images(answer, field, media_type, season)
     if ids.tvdb_transient:
         return TRANSIENT
     tvdb_id = ids.tvdb
@@ -107,11 +112,7 @@ def _fanart_images(
     )
     if answer is TRANSIENT:
         return TRANSIENT
-    answer = answer or {}
-    if ctx.media_type.name == "season":
-        season = int(item.get("season", 0) or 0)
-        return (answer.get("seasons") or {}).get(season) or []
-    return (answer.get("show") or {}).get(key) or []
+    return fanart_slot_images(answer, field, media_type, season)
 
 
 def _resolve_thumb(

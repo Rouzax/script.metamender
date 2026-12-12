@@ -24,7 +24,7 @@ from typing import Any, Callable, NamedTuple, Optional
 from resources.lib.constants import FANART_API_KEY, PICKER_FETCH_DEADLINE_SEC
 from resources.lib.data.media_types import MediaType
 from resources.lib.engine.art import FANART_ONLY_FIELDS, drop_show_copies
-from resources.lib.engine.artpick import FANART_KEYS, TMDB_IMAGES
+from resources.lib.engine.artpick import TMDB_IMAGES, fanart_slot_images
 from resources.lib.engine.scanctx import extract_ids
 from resources.lib.providers import fanart, tmdb
 from resources.lib.utils import (
@@ -165,15 +165,6 @@ def _fanart_fetch(
     return None
 
 
-def _fanart_images(media_type: MediaType, ids: PickIds, field: str, answer: Any) -> Any:
-    key = FANART_KEYS.get(field, field)
-    if media_type.name == "season":
-        return (answer.get("seasons") or {}).get(ids.season)
-    if media_type.name == "tvshow":
-        return (answer.get("show") or {}).get(key)
-    return answer.get(key)
-
-
 def _classify(fetch: Callable[[], Any], images: Callable[[Any], Any], site: str) -> SiteAnswer:
     try:
         record = fetch()
@@ -215,7 +206,7 @@ def fetch_candidates(
         jobs["tmdb"] = (tmdb_fetch, lambda record: record.get(tmdb_key))
     if fanart_fetch is not None:
         jobs["fanart"] = (
-            fanart_fetch, lambda answer: _fanart_images(media_type, ids, field, answer))
+            fanart_fetch, lambda answer: fanart_slot_images(answer, field, media_type.name, ids.season))
 
     answers: dict[str, SiteAnswer] = {}
     lock = threading.Lock()

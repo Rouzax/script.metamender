@@ -4,10 +4,12 @@ pick on the same inputs."""
 from __future__ import annotations
 
 from typing import Any, Optional
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from resources.lib.data.media_types import MOVIE, SEASON, SET, TVSHOW, MediaType
+from resources.lib.engine import artsources
 from resources.lib.engine.art import GATE_CHANGED, GATE_LOCAL, Poster, image_key
 from resources.lib.engine.artpick import (
     GATE_PROTECTED,
@@ -15,7 +17,11 @@ from resources.lib.engine.artpick import (
     choose_art,
     season_tie_break_for,
 )
+from resources.lib.engine.breaker import CircuitBreaker
 from resources.lib.engine.chain import TRANSIENT
+from resources.lib.engine.fetch import _Primary
+from resources.lib.engine.ids import _Ids
+from resources.lib.engine.scanctx import _Pacer, _ScanCtx
 from resources.lib.providers import fanart
 from resources.lib.service.artfetch import (
     SITE_DOWN,
@@ -118,6 +124,7 @@ def _inputs(
     nfo_unknown: bool = False,
     no_ids: bool = False,
     season: Optional[int] = None,
+    media_type: Optional[str] = None,
     tie_break: Any = None,
 ) -> PickerInputs:
     slot = SlotInputs(field, art_source, folder, fallback, kodi_value, english, tie_break)
@@ -125,7 +132,7 @@ def _inputs(
         field=field, title="The Matrix", slot=slot,
         candidates=Candidates(tmdb, fanart_answer, False), kodi_value=kodi_value,
         locked=locked, verdict=verdict, nfo_unknown=nfo_unknown, no_ids=no_ids,
-        season=season,
+        season=season, media_type=media_type or ("season" if season is not None else "movie"),
     )
 
 
@@ -397,7 +404,8 @@ def test_fanart_callable_reads_the_slot_type():
     with patch.object(artpicker_model, "choose_art", spy):
         _view(_inputs("keyart"))
         _view(_inputs(tmdb=_ok({"posters": []}), fanart_answer=_ok(_SHOW_ANSWER), season=2))
-        _view(_inputs("banner", _NOT_ASKED, _ok({"show": FANART_RECORD, "seasons": {}})))
+        _view(_inputs("banner", _NOT_ASKED, _ok({"show": FANART_RECORD, "seasons": {}}),
+                      media_type="tvshow"))
 
     assert calls == [FANART_RECORD["poster"], [_SEASON_A, _SEASON_B], FANART_RECORD["banner"]]
 
@@ -444,6 +452,53 @@ def test_season_tmdb_serves_posters_only():
         _inputs("fanart", _DOWN, SiteAnswer(SITE_NONE, answer), season=1),
         _lang, _language_name,
     ) == MESSAGE_NO_IMAGES
+
+
+def _scan_ctx(media_type: MediaType, answer: Any) -> _ScanCtx:
+    return _ScanCtx(
+        media_type=media_type, tracker=MagicMock(), breaker=CircuitBreaker(),
+        pacer=_Pacer(0.0), tmdb_api_key="k", enabled_fields=frozenset({"poster"}),
+        show_id_map={}, show_tvdb_map={}, checked_shows=frozenset(), season_cache={},
+        tvdb_cache={}, logged_once=set(), counts={}, schedule=(7,), rating_pref=0,
+        text_order=0, fallback_order=0, imdb_ready=True, art_source="tmdb",
+        # Cached under every key the scan asks with, so no request is made.
+        fanart_cache={("movie", "603"): answer, ("collection", "603"): answer,
+                      ("tv", "81189"): answer},
+    )
+
+
+_SHOW_ART = {"show": FANART_RECORD, "seasons": _SHOW_ANSWER["seasons"]}
+
+
+@pytest.mark.parametrize("media_type,field,answer,season", [
+    (MOVIE, "poster", FANART_RECORD, None),
+    (MOVIE, "keyart", FANART_RECORD, None),
+    (MOVIE, "banner", FANART_RECORD, None),
+    (SET, "poster", FANART_RECORD, None),
+    (TVSHOW, "banner", _SHOW_ART, None),
+    (TVSHOW, "keyart", _SHOW_ART, None),
+    (SEASON, "poster", _SHOW_ART, 2),
+], ids=["movie", "movie_keyart", "movie_banner", "set", "show", "show_keyart", "season"])
+def test_model_reads_fanart_answer_as_the_scan_does(media_type, field, answer, season):
+    item: dict[str, Any] = {"season": season} if season is not None else {}
+    scan_images = artsources._fanart_images(
+        _scan_ctx(media_type, answer), item, _Primary(None, "603", None, None, False),
+        _Ids("603", None, "81189", False), "tmdb:603", field,
+    )
+    seen: list[Any] = []
+
+    def spy(slot: SlotInputs, record: Any, fanart_images: Any) -> Any:
+        seen.append(fanart_images())
+        return None
+
+    with patch.object(artpicker_model, "choose_art", spy):
+        build_picker(
+            _inputs(field, _NOT_ASKED, _ok(answer), season=season, media_type=media_type.name),
+            _lang, _language_name,
+        )
+
+    assert scan_images
+    assert seen == [scan_images]
 
 
 def test_dropped_off_host_image_not_listed():

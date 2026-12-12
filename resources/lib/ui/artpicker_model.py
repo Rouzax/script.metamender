@@ -28,11 +28,11 @@ from resources.lib.engine.art import (
     unwrap,
 )
 from resources.lib.engine.artpick import (
-    FANART_KEYS,
     GATE_PROTECTED,
     TMDB_IMAGES,
     SlotInputs,
     choose_art,
+    fanart_slot_images,
     slot_languages,
     tile_url,
     tmdb_candidates,
@@ -92,7 +92,8 @@ class PickerInputs(NamedTuple):
     artpick.slot_verdict's; ``nfo_unknown`` means the media folder could not
     be read when the NFO check ran; ``no_ids`` means no site that serves the
     field could be asked for want of an id (artfetch.pick_ids); ``season``
-    is a season's number, None for any other item."""
+    is a season's number, None for any other item; ``media_type`` is the
+    item's MediaType name."""
     field: str
     title: str
     slot: SlotInputs
@@ -103,6 +104,7 @@ class PickerInputs(NamedTuple):
     nfo_unknown: bool
     no_ids: bool = False
     season: Optional[int] = None
+    media_type: str = ""
 
 
 class PickerRow(NamedTuple):
@@ -145,25 +147,11 @@ def language_label(
     return name or lang(_OTHER_LANGUAGE)
 
 
-def _tmdb_serves(field: str, season: Optional[int]) -> bool:
+def _tmdb_serves(field: str, media_type: str) -> bool:
     """Whether TMDB has images of this art type: a season's only posters."""
-    if season is not None:
+    if media_type == "season":
         return field == "poster"
     return field in TMDB_IMAGES
-
-
-def _fanart_images(record: Any, field: str, season: Optional[int]) -> list[Poster]:
-    """fanart.tv's candidates for the slot from its whole answer, read as
-    artsources._fanart_images reads the scan's: a season's from the show's
-    seasons, a show's from its show art, a movie's or set's by art key."""
-    if not record:
-        return []
-    if season is not None:
-        return list((record.get("seasons") or {}).get(season) or [])
-    key = FANART_KEYS.get(field, field)
-    if "show" in record:
-        return list((record.get("show") or {}).get(key) or [])
-    return list(record.get(key) or [])
 
 
 def _score(poster: Poster, lang: Callable[[int], str]) -> str:
@@ -188,9 +176,11 @@ def _pick_key(
     inputs: PickerInputs, tmdb: SiteAnswer, fanart: SiteAnswer, fanart_images: list[Poster],
     incomplete: bool, notes: list[str], lang: Callable[[int], str],
 ) -> str:
-    """The image key of the scan's pick, or "" with the reason, if any, in
-    ``notes`` when there is no pick to mark. The scan leaves a locked or
-    gated slot alone, so choose_art is not asked for one."""
+    """The image key of the scan's pick, or "" when there is no pick to
+    mark, with the reason in ``notes`` when the slot is left alone. An
+    ``incomplete`` list already has its site's note from the caller. The
+    scan leaves a locked or gated slot alone, so choose_art is not asked
+    for one."""
     reason: Optional[int] = None
     if inputs.locked:
         reason = _LOCKED
@@ -204,8 +194,9 @@ def _pick_key(
 
         pick = choose_art(inputs.slot, tmdb.record, fanart_answer)
         if pick is TRANSIENT:
-            # Only fanart.tv's answer is read lazily, so only it can leave
-            # the pick open.
+            # Unreached while an incomplete list skips choose_art; guards a
+            # TRANSIENT pick should that rule change. Only fanart.tv's
+            # answer is read lazily, so only it can leave the pick open.
             reason = _FANART_DOWN
         elif pick is not None:
             return image_key(pick.url)
@@ -234,10 +225,10 @@ def build_picker(
         return MESSAGE_NO_IDS
     field, slot = inputs.field, inputs.slot
     rule = ART_RULES[field]
-    tmdb_serves = _tmdb_serves(field, inputs.season)
+    tmdb_serves = _tmdb_serves(field, inputs.media_type)
     tmdb = inputs.candidates.tmdb if tmdb_serves else _NOT_SERVED
     fanart = inputs.candidates.fanart
-    fanart_images = _fanart_images(fanart.record, field, inputs.season)
+    fanart_images = fanart_slot_images(fanart.record, field, inputs.media_type, inputs.season)
     pools = {
         "tmdb": tmdb_candidates(field, tmdb.record) if tmdb_serves else [],
         "fanart": fanart_images,
