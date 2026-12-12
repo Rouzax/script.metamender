@@ -121,20 +121,29 @@ def test_tmdb_request_carries_the_scans_languages() -> None:
 
 def test_slow_site_is_down_other_listed() -> None:
     release = threading.Event()
+    entered = {"tmdb": threading.Event(), "fanart": threading.Event()}
+
+    def fast(*_args: Any, **_kwargs: Any) -> Any:
+        entered["tmdb"].set()
+        return {"posters": [_TMDB_POSTER]}
 
     def slow(*_args: Any, **_kwargs: Any) -> Any:
+        entered["fanart"].set()
         release.wait(timeout=2)
         return {"poster": [_FANART_POSTER]}
 
-    try:
-        with patch(_TMDB) as tmdb, patch(_FANART) as fanart:
-            tmdb.fetch_movie.return_value = {"posters": [_TMDB_POSTER]}
-            fanart.fetch_movie_art.side_effect = slow
+    # The patches stay until every fake has been entered and released, so
+    # no worker thread can reach a real fetcher.
+    with patch(_TMDB) as tmdb, patch(_FANART) as fanart:
+        tmdb.fetch_movie.side_effect = fast
+        fanart.fetch_movie_art.side_effect = slow
+        try:
             started = time.monotonic()
             result = _fetch(MOVIE, _MOVIE_IDS, deadline=0.2)
             elapsed = time.monotonic() - started
-    finally:
-        release.set()
+        finally:
+            release.set()
+            assert all(event.wait(2) for event in entered.values())
     assert result.tmdb.status == SITE_OK
     assert result.fanart.status == SITE_DOWN
     assert result.cancelled is False
@@ -143,28 +152,57 @@ def test_slow_site_is_down_other_listed() -> None:
 
 def test_cancel_ends_the_wait() -> None:
     release = threading.Event()
+    entered = [threading.Event(), threading.Event()]
     calls = []
 
-    def slow(*_args: Any, **_kwargs: Any) -> Any:
-        release.wait(timeout=2)
-        return None
+    def blocking(index: int) -> Any:
+        def fake(*_args: Any, **_kwargs: Any) -> Any:
+            entered[index].set()
+            release.wait(timeout=2)
+            return None
+        return fake
 
     def should_stop() -> bool:
         calls.append(1)
         return len(calls) >= 2
 
-    try:
-        with patch(_TMDB) as tmdb, patch(_FANART) as fanart:
-            tmdb.fetch_movie.side_effect = slow
-            fanart.fetch_movie_art.side_effect = slow
+    with patch(_TMDB) as tmdb, patch(_FANART) as fanart:
+        tmdb.fetch_movie.side_effect = blocking(0)
+        fanart.fetch_movie_art.side_effect = blocking(1)
+        try:
             started = time.monotonic()
             result = _fetch(MOVIE, _MOVIE_IDS, should_stop=should_stop, deadline=5)
             elapsed = time.monotonic() - started
-    finally:
-        release.set()
+        finally:
+            release.set()
+            assert all(event.wait(2) for event in entered)
     assert result.cancelled is True
     assert (result.tmdb.status, result.fanart.status) == (SITE_DOWN, SITE_DOWN)
     assert elapsed < 1
+
+
+def test_unreadable_record_is_down_at_once() -> None:
+    with patch(_TMDB) as tmdb, patch(_FANART) as fanart, \
+            patch("resources.lib.service.artfetch.log") as log:
+        tmdb.fetch_movie.return_value = ["not", "a", "record"]
+        fanart.fetch_movie_art.return_value = "not an answer"
+        started = time.monotonic()
+        result = _fetch(MOVIE, _MOVIE_IDS, deadline=5)
+        elapsed = time.monotonic() - started
+    assert (result.tmdb.status, result.fanart.status) == (SITE_DOWN, SITE_DOWN)
+    assert elapsed < 1
+    assert [call.kwargs.get("event") for call in log.exception.call_args_list] == [
+        "artpick.fetch_error", "artpick.fetch_error"]
+
+
+def test_season_without_a_number_asks_neither_site() -> None:
+    ids = PickIds(tmdb="1399", imdb=None, tvdb="81189", season=None)
+    with patch(_TMDB) as tmdb, patch(_FANART) as fanart:
+        result = _fetch(SEASON, ids)
+    tmdb.fetch_tvshow.assert_not_called()
+    fanart.fetch_show_art.assert_not_called()
+    assert result.tmdb == (SITE_NONE, None)
+    assert result.fanart == (SITE_NONE, None)
 
 
 def test_no_breaker() -> None:
@@ -250,6 +288,15 @@ def test_pick_ids_fills_missing_ids_from_the_tracker() -> None:
     assert pick_ids(MOVIE, item, tracked) == PickIds("603", "tt0133093", None, None)
     assert pick_ids(TVSHOW, {"uniqueid": {"tvdb": "81189"}}, None) == PickIds(
         None, None, "81189", None)
+
+
+def test_pick_ids_takes_a_shows_untyped_id_as_tvdb() -> None:
+    item = {"uniqueid": {"tmdb": "1399", "unknown": "121361"}}
+    assert pick_ids(TVSHOW, item, None).tvdb == "121361"
+    assert pick_ids(TVSHOW, item, {"tvdb_id": "81189"}).tvdb == "81189"
+    typed = {"uniqueid": {"tvdb": "81189", "unknown": "121361"}}
+    assert pick_ids(TVSHOW, typed, None).tvdb == "81189"
+    assert pick_ids(MOVIE, item, None).tvdb is None
 
 
 def test_pick_ids_season_and_set() -> None:

@@ -12,7 +12,8 @@ Logging:
     Logger: 'details'
     Key events:
         - artpick.fetch_error (ERROR): A site's fetch raised something other
-          than a provider error; the site counts as down
+          than a provider error, or answered in a shape that cannot be
+          read; the site counts as down
 """
 from __future__ import annotations
 
@@ -82,7 +83,8 @@ def pick_ids(
     media_type: MediaType, item: dict[str, Any], tracked: Optional[dict[str, Any]],
 ) -> PickIds:
     """The ids to ask with. A movie's or show's come from Kodi's uniqueids,
-    each missing one from the tracker row; a season's from its show, as
+    each missing one from the tracker row, a show's TheTVDB id last from an
+    untyped uniqueid; a season's from its show, as
     details._enrich_season sets them; a set's from its collection."""
     if media_type.name == "season":
         season = item.get("season")
@@ -92,12 +94,17 @@ def pick_ids(
         )
     if media_type.name == "set":
         return PickIds(_str_id(item.get("collection_id")), None, None, None)
-    tmdb_id, imdb_id, tvdb_id, _unknown = extract_ids(item)
+    tmdb_id, imdb_id, tvdb_id, unknown_id = extract_ids(item)
     row = tracked or {}
+    tvdb_id = tvdb_id or _str_id(row.get("tvdb_id"))
+    if media_type.name == "tvshow" and not tvdb_id:
+        # An untyped uniqueid on a show is a TheTVDB id, as tinyMediaManager
+        # writes them.
+        tvdb_id = unknown_id
     return PickIds(
         tmdb_id or _str_id(row.get("tmdb_id")),
         imdb_id or _str_id(row.get("imdb_id")),
-        tvdb_id or _str_id(row.get("tvdb_id")),
+        tvdb_id,
         None,
     )
 
@@ -150,6 +157,8 @@ def _fanart_fetch(
         if not (tmdb_id or imdb_id):
             return None
         return lambda: fanart.fetch_movie_art(tmdb_id, imdb_id, FANART_API_KEY, client_key)
+    if media_type.name == "season" and ids.season is None:
+        return None
     if media_type.name in ("tvshow", "season") and ids.tvdb:
         tvdb_id = ids.tvdb
         return lambda: fanart.fetch_show_art(tvdb_id, FANART_API_KEY, client_key)
@@ -168,6 +177,7 @@ def _fanart_images(media_type: MediaType, ids: PickIds, field: str, answer: Any)
 def _classify(fetch: Callable[[], Any], images: Callable[[Any], Any], site: str) -> SiteAnswer:
     try:
         record = fetch()
+        found = record is not None and bool(images(record))
     except ApiKeyError:
         return SiteAnswer(SITE_KEY, None)
     except (TransientProviderError, ProviderAuthError):
@@ -178,7 +188,7 @@ def _classify(fetch: Callable[[], Any], images: Callable[[Any], Any], site: str)
         return _DOWN
     if record is None:
         return _NOT_ASKED
-    return SiteAnswer(SITE_OK if images(record) else SITE_NONE, record)
+    return SiteAnswer(SITE_OK if found else SITE_NONE, record)
 
 
 def fetch_candidates(
