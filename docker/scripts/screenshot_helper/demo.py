@@ -17,6 +17,7 @@ from resources.lib.data.sources import CONTENT_MOVIES, CONTENT_TVSHOWS, CONTENT_
 from resources.lib.engine.art import Poster
 from resources.lib.engine.artpick import SlotInputs
 from resources.lib.engine.protect import fingerprint
+from resources.lib.providers import fanart
 from resources.lib.service.artfetch import SITE_NONE, SITE_OK, Candidates, SiteAnswer
 from resources.lib.ui.artpicker_model import PickerInputs, PickerView, build_picker
 from resources.lib.ui.setup_model import SetupState, initial_state
@@ -173,89 +174,90 @@ def episode_locked() -> tuple[MediaType, dict[str, Any], dict[str, Any], dict[st
     return media_type, item, item_row, fs_map, keep, language
 
 
-SET_TITLE = "De Vuurtorenwachter Collectie"
-SET_PLOT = ("Alle films over de oude vuurtorenwachter en de schepen die hij langs de "
-            "kust ziet varen.")
-SET_POSTER = "https://image.tmdb.org/t/p/original/demoSetPoster.jpg"
+# The How to Train Your Dragon Collection's real fanart.tv answer (TMDB
+# collection 89137): its movieposter and moviebackground items as fanart.tv
+# gave them, (language, likes, file), "00" and "" meaning without text. Kodi
+# fetches the images when a shot is taken.
+DRAGON = "How to Train Your Dragon Collection"
+DRAGON_ID = "89137"
+_DRAGON_URL = "https://assets.fanart.tv/fanart/how-to-train-your-dragon-collection-{}.jpg"
+_DRAGON_ITEMS = {
+    "movieposter": [
+        ("en", 7, "5438c244839b1"), ("fr", 6, "545a2e9457f93"), ("en", 5, "5438c2448341f"),
+        ("es", 5, "592a747c7e7c4"), ("en", 4, "5cade2a2963f3"), ("00", 3, "5783695ce0ea9"),
+        ("en", 2, "5438c24483e0c"), ("en", 2, "5438c2448422b"), ("en", 2, "578196e27f155"),
+        ("pt", 2, "5d84d2bf51c5c"), ("de", 1, "5cbceb7d4ca91"), ("00", 0, "60c3dc839e53b"),
+        ("en", 0, "60c3dcc83410a"), ("cz", 0, "61366fb038ed3"), ("cz", 0, "61366fb37c211"),
+        ("zh", 0, "65c9b700d6ff8"),
+    ],
+    "moviebackground": [
+        ("", 5, "544545f15712b"), ("", 4, "544545f158fe0"), ("", 3, "544545f159af0"),
+        ("", 2, "544545f156790"), ("", 2, "544545f157977"), ("", 2, "544545f15815b"),
+        ("", 2, "544545f158875"), ("", 2, "544545f1595da"), ("", 2, "544545f15a54a"),
+        ("", 2, "578197111a854"), ("", 1, "60c3df970da88"),
+    ],
+}
+
+
+def dragon_fanart() -> dict[str, list[Poster]]:
+    """The answer by Kodi art key, read by the add-on's own fanart.tv parser."""
+    raw = {kind: [{"url": _DRAGON_URL.format(name), "lang": code, "likes": str(likes)}
+                  for code, likes, name in items]
+           for kind, items in _DRAGON_ITEMS.items()}
+    return fanart._art(raw, fanart._MOVIE_TYPES)
+
+
+# The English poster Kodi holds, the fanart the user chose, and the fanart
+# it replaced (an invented TMDB backdrop: TMDB's images are not in the demo).
+DRAGON_POSTER = _DRAGON_URL.format("5438c244839b1")
+DRAGON_CHOSEN_FANART = _DRAGON_URL.format("544545f158fe0")
+DRAGON_SCRAPER_FANART = "https://image.tmdb.org/t/p/original/demoDragonBackdrop.jpg"
+
+
+SET_PLOT = "Alle Filme über den jungen Wikinger und seinen Drachen."
 
 
 def movie_set() -> tuple[MediaType, dict[str, Any], dict[str, Any], dict[str, Any],
                          dict[str, Any], str]:
-    """A movie set in a Dutch library: MetaMender gave it TMDB's Dutch name
-    and plot, and moved a film in from the duplicate set the scraper made
-    under the old English name."""
+    """A real movie set (How to Train Your Dragon) in a German library, with
+    an invented plot: MetaMender wrote TMDB's German plot where the scraper
+    had none, kept the name because the movie set information folder is
+    named after it, and moved a film in from the duplicate set the scraper
+    made for it. Its poster is the English one Kodi holds."""
     item = {
-        "setid": 3, "title": SET_TITLE, "plot": SET_PLOT, "poster": SET_POSTER,
-        "premiered": "2024-03-08", "collection_id": "500001",
-        "set_moves": [{"title": "The Lighthouse Keeper Returns",
-                       "from_name": "The Lighthouse Keeper Collection",
+        "setid": 3, "title": DRAGON, "plot": SET_PLOT, "poster": DRAGON_POSTER,
+        "premiered": "2010-03-18", "collection_id": DRAGON_ID,
+        "set_moves": [{"title": "How to Train Your Dragon 2",
+                       "from_name": "How to Train Your Dragon 2 Collection",
                        "moved_on": "2026-11-10"}],
     }
-    item_row = {"tmdb_id": "500001", "last_seen": TODAY, "match_note": ""}
+    item_row = {"tmdb_id": DRAGON_ID, "last_seen": TODAY, "match_note": ""}
     fs_map = {
-        "title": _fs("updated", source="tmdb", next_retry="2026-11-26",
-                     written=fingerprint(SET_TITLE)),
+        "title": _fs("set_folder", source="tmdb", next_retry="2026-11-26"),
         "plot": _fs("updated", source="tmdb", next_retry="2026-11-26",
                     written=fingerprint(SET_PLOT)),
-        "poster": _fs("unchanged", source="tmdb", next_retry="2026-11-26"),
+        "poster": _fs("unchanged", source="fanart", next_retry="2026-11-26"),
     }
-    # The scraper named the set in English; that name can be put back.
+    # The scraper had no plot; restoring empties it again.
     keep = {
-        "title": {"original": "The Lighthouse Keeper Collection", "has_original": True,
-                  "locked": False, "written_fp": fingerprint(SET_TITLE)},
         "plot": {"original": "", "has_original": True, "locked": False,
                  "written_fp": fingerprint(SET_PLOT)},
     }
-    return SET, item, item_row, fs_map, keep, "Dutch"
-
-
-# The Toy Story Collection's real fanart.tv images (TMDB collection 10194):
-# the scenes that show art name a real set so the images are real. Kodi
-# fetches them when the shot is taken. Likes as fanart.tv gave them; the
-# Czech and Chinese posters are left out, as no scene's languages reach them.
-TOY_STORY = "Toy Story Collection"
-_FANART = "https://assets.fanart.tv/fanart/toy-story-collection-{}.jpg"
-TOY_STORY_FANART = {
-    "poster": [
-        Poster(_FANART.format("55218be2dec13"), "fanart", "en", (13,)),
-        Poster(_FANART.format("553d431fe4a9b"), "fanart", "en", (5,)),
-        Poster(_FANART.format("58fe228358795"), "fanart", "es", (4,)),
-        Poster(_FANART.format("59b2b84c46068"), "fanart", "en", (3,)),
-        Poster(_FANART.format("5d964d07552eb"), "fanart", "pt", (3,)),
-    ],
-    "fanart": [
-        Poster(_FANART.format("553d4337db343"), "fanart", None, (4,)),
-        Poster(_FANART.format("5d964a72c78c6"), "fanart", None, (3,)),
-    ],
-}
-# The poster Kodi holds (the scraper's) and the fanart the user chose.
-TOY_STORY_POSTER = TOY_STORY_FANART["poster"][0].url
-TOY_STORY_CHOSEN_FANART = TOY_STORY_FANART["fanart"][1].url
-TOY_STORY_SCRAPER_FANART = "https://image.tmdb.org/t/p/original/demoToyStoryBackdrop.jpg"
-TOY_STORY_PLOT = "The films about a cowboy doll, a space ranger and the toys they share a room with."
+    return SET, item, item_row, fs_map, keep, "German"
 
 
 def movie_set_chosen() -> tuple[MediaType, dict[str, Any], dict[str, Any], dict[str, Any],
                                 dict[str, Any], str]:
-    """A movie set in a Spanish library after Choose image on its fanart:
-    the image the user picked is written and locked, and the scraper's
-    fanart is kept to restore. Its name and plot are the scraper's."""
-    item = {
-        "setid": 4, "title": TOY_STORY, "plot": TOY_STORY_PLOT,
-        "poster": TOY_STORY_POSTER, "fanart": TOY_STORY_CHOSEN_FANART,
-        "premiered": "1995-11-22", "collection_id": "10194", "set_moves": [],
-    }
-    item_row = {"tmdb_id": "10194", "last_seen": TODAY, "match_note": ""}
-    fs_map = {
-        "title": _fs("unchanged", source="tmdb", next_retry="2026-11-26"),
-        "plot": _fs("unchanged", source="tmdb", next_retry="2026-11-26"),
-        "poster": _fs("unchanged", source="fanart", next_retry="2026-11-26"),
-        "fanart": _fs("locked", source="fanart:user", next_retry="2026-11-26",
-                      written=fingerprint(TOY_STORY_CHOSEN_FANART)),
-    }
-    keep = {"fanart": {"original": TOY_STORY_SCRAPER_FANART, "has_original": True,
-                       "locked": True, "written_fp": fingerprint(TOY_STORY_CHOSEN_FANART)}}
-    return SET, item, item_row, fs_map, keep, "Spanish"
+    """The movie set after Choose image on its fanart: the image the user
+    picked is written and locked, and the scraper's fanart is kept to
+    restore."""
+    media_type, item, item_row, fs_map, keep, language = movie_set()
+    item["fanart"] = DRAGON_CHOSEN_FANART
+    fs_map["fanart"] = _fs("locked", source="fanart:user", next_retry="2026-11-26",
+                           written=fingerprint(DRAGON_CHOSEN_FANART))
+    keep["fanart"] = {"original": DRAGON_SCRAPER_FANART, "has_original": True,
+                      "locked": True, "written_fp": fingerprint(DRAGON_CHOSEN_FANART)}
+    return media_type, item, item_row, fs_map, keep, language
 
 
 PRESETS = {"episode": episode, "episode-locked": episode_locked, "episode-dutch": episode_dutch,
@@ -264,20 +266,20 @@ PRESETS = {"episode": episode, "episode-locked": episode_locked, "episode-dutch"
 
 def picker_view(scene: dict[str, Any], lang: Callable[[int], str],
                 language_name: Callable[[str], str]) -> PickerView:
-    """The picker the add-on builds for the Toy Story Collection in a
-    Spanish library with Portuguese as its fallback, from fanart.tv's real
-    images (TMDB is left out: its images are not part of the demo). The
-    poster's slot is the scan's to change, so it has a pick; a "wide" scene
-    shows the fanart, locked by the user's choice (movie_set_chosen)."""
+    """The picker the add-on builds for the How to Train Your Dragon set in
+    a German library (no fallback) from fanart.tv's real answer; TMDB is
+    left out, its images are not part of the demo. The poster's slot is the
+    scan's to change, so build_picker marks its pick; a "wide" scene shows
+    the fanart, locked by the user's choice (movie_set_chosen)."""
     wide = bool(scene.get("wide"))
     field = "fanart" if wide else "poster"
-    current = TOY_STORY_CHOSEN_FANART if wide else TOY_STORY_POSTER
-    slot = SlotInputs(field=field, art_source="fanart", folder_lang="es-ES",
-                      fallback_lang="pt-PT", current=current, english=False)
+    current = DRAGON_CHOSEN_FANART if wide else DRAGON_POSTER
+    slot = SlotInputs(field=field, art_source="fanart", folder_lang="de-DE",
+                      fallback_lang="", current=current, english=False)
     view = build_picker(PickerInputs(
-        field=field, title=TOY_STORY, slot=slot,
+        field=field, title=DRAGON, slot=slot,
         candidates=Candidates(SiteAnswer(SITE_NONE, None),
-                              SiteAnswer(SITE_OK, TOY_STORY_FANART), False),
+                              SiteAnswer(SITE_OK, dragon_fanart()), False),
         kodi_value=current, locked=wide, verdict=None, nfo_unknown=False,
         media_type="set",
     ), lang, language_name)

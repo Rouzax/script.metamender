@@ -123,7 +123,7 @@ Pressing it shows "Looking up images..." while MetaMender asks both sites;
 Back stops the lookup. While a scan is running it says "A scan is already
 running" and does nothing; try again when the scan is done.
 
-![The Choose image window for a poster of a set in a Spanish library, with Portuguese as its fallback](screenshots/details/details-choose-image.png)
+![The Choose image window for the poster of a movie set in a German library](screenshots/details/details-choose-image.png)
 
 The window lists the images on the left, grouped by language in the order
 MetaMender tries them for the item's library: for a poster, the library's
@@ -296,7 +296,7 @@ A movie set's window shows the fields MetaMender manages for the set while
 like any other field: where it came from, what it replaced, when it is
 checked again, and the lock.
 
-![The Details window for a movie set](screenshots/details/details-movie-set.png)
+![The Details window for a movie set, its Ids entry showing the TMDB collection and a movie moved in from a duplicate set](screenshots/details/details-movie-set.png)
 
 - **Restore original** on the **Title** puts back the name the set had when
   you ticked **Movie sets** (usually your scraper's) and locks it, so

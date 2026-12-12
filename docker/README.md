@@ -130,7 +130,7 @@ which needs a show from the test library). The scenes are listed in
 `scripts/screenshot_helper/scenes.json`; `tests/test_screenshot_scenes.py`
 fails when a window has no scene or a scene has no image. The art scenes
 (the Choose image window and an art row's preview) show real fanart.tv art
-of the Toy Story Collection, whose URLs are written into
+of the How to Train Your Dragon Collection, whose URLs are written into
 `scripts/screenshot_helper/demo.py`: Kodi fetches the images while the shot
 is taken, so those scenes need network access, but no API key.
 

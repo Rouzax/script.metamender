@@ -281,7 +281,7 @@
     "window": "script-metamender-details.xml",
     "kind": "details",
     "preset": "movie_set",
-    "focus": "title"
+    "focus": "ids"
   },
   "details-art-row": {
     "group": "details",
@@ -294,7 +294,8 @@
   "details-choose-image": {
     "group": "details",
     "window": "script-metamender-artpicker.xml",
-    "kind": "artpicker"
+    "kind": "artpicker",
+    "select_now": true
   },
   "details-choose-image-wide": {
     "group": "details",

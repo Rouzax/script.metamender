@@ -40,9 +40,9 @@ from resources.lib.service import attention
 from resources.lib.service.details import DetailsView, _heading
 from resources.lib.service.refresh import RefreshProgress
 from resources.lib.ui import theme
+from resources.lib.ui import artpicker_window as aw
 from resources.lib.ui import details_window as dw
 from resources.lib.ui import setup_window as sw
-from resources.lib.ui.artpicker_window import show_picker_window
 from resources.lib.ui.attention_window import show_attention_window
 from resources.lib.ui.details_model import build_rows, header_line
 from resources.lib.ui.help_window import show_help
@@ -190,10 +190,34 @@ def details(scene: dict) -> None:
     del window
 
 
+class _FocusedPicker(aw.ArtPickerWindow):
+    """Opens with the "Now" row selected when the scene asks, so a list
+    taller than the window still shows both markers."""
+
+    select_now: bool = False
+
+    def onInit(self) -> None:
+        super().onInit()
+        if self.select_now:
+            now = next((pos for pos, entry in enumerate(self.choice.entries)
+                        if entry.row is not None and entry.row.now), None)
+            if now is not None:
+                self._list().selectItem(now)
+
+
 def artpicker(scene: dict) -> None:
-    # Closing the picker chooses nothing, and the helper writes nothing.
+    """As show_picker_window, with the scene's selection. Closing the
+    picker chooses nothing, and the helper writes nothing."""
+    view = demo.picker_view(scene, lang, sw.language_name)
+    window = _FocusedPicker(aw._XML, TARGET.getAddonInfo("path"), "Default", "1080i")
+    window.choice = aw.PickerChoice(aw.picker_entries(view))
+    window.select_now = bool(scene.get("select_now"))
+    for key, value in aw.window_properties(view).items():
+        window.setProperty(key, value)
+    theme.publish_theme()
     _watch(_close_dialogs)
-    show_picker_window(demo.picker_view(scene, lang, sw.language_name))
+    window.doModal()
+    del window
 
 
 def attention_window(scene: dict) -> None:

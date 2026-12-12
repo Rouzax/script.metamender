@@ -165,7 +165,7 @@ def test_a_scene_shows_an_art_row_with_every_action_and_its_preview(demo):
     from resources.lib.ui.details_model import ACTION_CHOOSE, ACTION_RESTORE, ACTION_UNLOCK
     rows = [row for _, row in _art_row_scenes(demo)]
     assert any(row.locked and row.actions == (ACTION_RESTORE, ACTION_UNLOCK, ACTION_CHOOSE)
-               and row.image == demo.TOY_STORY_CHOSEN_FANART for row in rows)
+               and row.image == demo.DRAGON_CHOSEN_FANART for row in rows)
 
 
 def _strings():
@@ -174,7 +174,7 @@ def _strings():
     return lambda i: strings.get(i, "")
 
 
-_LANGUAGES = {"es": "Spanish", "pt": "Portuguese", "en": "English"}
+_LANGUAGES = {"de": "German", "en": "English"}
 
 
 def test_picker_scenes_show_groups_and_their_markers(demo):
@@ -193,11 +193,12 @@ def test_picker_scenes_show_groups_and_their_markers(demo):
         rows = [row for group in view.groups for row in group.rows]
         assert sum(row.now for row in rows) == 1, name
         if view.wide:
-            assert [row.url for row in rows if row.now] == [demo.TOY_STORY_CHOSEN_FANART]
+            assert [row.url for row in rows if row.now] == [demo.DRAGON_CHOSEN_FANART]
             assert not any(row.pick for row in rows), name
             assert view.notes == [lang(32809)], name
         else:
-            assert [g.label for g in view.groups] == ["Spanish", "Portuguese", "English"]
+            assert [g.label for g in view.groups] == ["German", "Without text", "English"]
+            assert [row.url for row in rows if row.now] == [demo.DRAGON_POSTER]
             assert sum(row.pick for row in rows) == 1, name
             assert not any(row.now and row.pick for row in rows), name
             assert view.notes == [], name
@@ -206,15 +207,19 @@ def test_picker_scenes_show_groups_and_their_markers(demo):
         assert all("{" not in text for text in (view.heading, view.sub)), name
 
 
-def test_movie_set_demo_preset_builds_title_row(demo):
+def test_movie_set_demo_preset_builds_its_rows(demo):
+    """The set keeps its name for its information folder, has a plot
+    MetaMender wrote (with Restore original) and lists the movie it moved
+    in from a duplicate set."""
     from resources.lib.data.media_types import SET
     from resources.lib.ui.details_model import build_rows
     media_type, item, item_row, fs_map, keep, language = demo.PRESETS["movie_set"]()
     assert media_type is SET
     rows = {r.key: r for r in build_rows(media_type, item, item_row, fs_map, keep,
                                          demo.TODAY, language=language)}
-    title = rows["title"]
-    assert title.group == "updated" and title.actions == ("restore",)
+    assert rows["title"].group == "left" and rows["title"].actions == ("keep",)
+    plot = rows["plot"]
+    assert plot.group == "updated" and plot.actions == ("restore",)
     ids = [text for _, text in rows["ids"].lines]
     assert any("moved here from" in text for text in ids)
 
