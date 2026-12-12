@@ -1,7 +1,10 @@
 """The Choose image picker's candidates for one art slot, fetched outside a
 scan: TMDB and fanart.tv are asked at the same time, each site's outcome is
 classified, and a site that has not answered by the deadline, or when the
-user cancels, is given up on.
+user cancels, is given up on. Giving up does not cancel the fetch threads
+(Python threads cannot be stopped), so a request still running then goes
+on until its own HTTP deadline, and Kodi waits for it before the script
+exits.
 
 The picker runs in the Details window's own interpreter, so there is no
 scan context and no circuit breaker: one failed request only marks its site
