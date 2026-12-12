@@ -160,3 +160,76 @@ def test_window_xml_parses_and_reads_every_property():
         assert "ListItem.Property(%s)" % key in xml, key
     assert "ListItem.Art(thumb)" in xml
     assert "Window(Home).Property(MetaMender.Accent)" in xml
+
+
+def test_note_lines_counts_the_notes():
+    view = _view()
+    assert window_properties(view)["MM.NoteLines"] == "1"
+    assert window_properties(view._replace(notes=["a", "b", "c"]))["MM.NoteLines"] == "3"
+    assert window_properties(view._replace(notes=[]))["MM.NoteLines"] == ""
+
+
+# A font10 line of the notes is about 32 pixels high.
+_NOTE_LINE = 32
+
+
+def _box(control):
+    return {k: int(control.findtext(k) or 0) for k in ("left", "top", "width", "height")}
+
+
+def _shift(control, lines):
+    """The vertical slide of the control's Conditional animation for this
+    many note lines, 0 without one."""
+    for anim in control.findall("animation"):
+        if anim.text == "Conditional" and anim.get("effect") == "slide" and (
+                anim.get("condition", "").endswith(",{})".format(lines))):
+            return int(anim.get("end").split(",")[1])
+    return 0
+
+
+def _shown(control, lines):
+    cond = control.findtext("visible") or ""
+    if not cond:
+        return True
+    shown_for = {n for n in (2, 3) if "MM.NoteLines),{})".format(n) in cond}
+    if cond.startswith("String.IsEqual"):
+        return lines in shown_for
+    return lines not in shown_for
+
+
+@pytest.mark.parametrize("lines", [0, 1, 2, 3])
+def test_every_note_fits_above_the_divider(lines):
+    """Each note is one line; the list, preview and buttons move down by a
+    line for each note past the first, the panel grows to hold them and the
+    dialog stays centred, so with one note or none the window is as
+    before."""
+    root = ET.fromstring(_XML.read_text())
+    dialog = root.find("controls/control[@type='group']")
+    panels = [c for c in dialog.findall("control[@type='image']")
+              if c.findtext("texture") == "metamender/panel.png" and _shown(c, lines)]
+    frames = [c for c in dialog.findall("control[@type='image']")
+              if c.findtext("texture") == "metamender/frame.png" and _shown(c, lines)]
+    assert len(panels) == 1 and len(frames) == 1
+    height = _box(panels[0])["height"]
+    assert _box(frames[0])["height"] == height
+    notes = next(c for c in dialog.iter("control")
+                 if "MM.Notes" in (c.findtext("label") or ""))
+    body = next(c for c in dialog.findall("control[@type='group']")
+                if c.find("control[@id='50']") is not None)
+    divider = next(c for c in body.findall("control[@type='image']")
+                   if c.findtext("texture") == "metamender/divider.png")
+    buttons = body.find("control[@id='9001']")
+    extra = max(lines - 1, 0) * _shift(body, 2)
+
+    assert _shift(body, 2) >= _NOTE_LINE
+    assert _shift(body, lines) == extra
+    assert height == 880 + extra
+    assert _shift(dialog, lines) == -extra // 2
+    top = _box(dialog)["top"] + _shift(dialog, lines)
+    assert top >= 0 and top + height <= 1080
+    note_bottom = _box(notes)["top"] + max(lines, 1) * _NOTE_LINE
+    assert note_bottom <= _box(notes)["top"] + _box(notes)["height"]
+    # The gap above the divider is at least the one a single note has.
+    assert _box(divider)["top"] + extra - note_bottom >= (
+        _box(divider)["top"] - _box(notes)["top"] - _NOTE_LINE)
+    assert _box(buttons)["top"] + _box(buttons)["height"] + extra <= height - 40

@@ -97,11 +97,13 @@ def entry_properties(entry: PickerEntry) -> dict[str, str]:
 
 def window_properties(view: PickerView) -> dict[str, str]:
     """The window properties that hold for the whole view. ``MM.Wide``
-    switches the preview to a wide image on top with the details under it."""
+    switches the preview to a wide image on top with the details under it;
+    ``MM.NoteLines`` makes room for every note, one line each."""
     return {
         "MM.Heading": view.heading,
         "MM.Sub": view.sub,
         "MM.Notes": "\n".join(view.notes),
+        "MM.NoteLines": str(len(view.notes)) if view.notes else "",
         "MM.Wide": "true" if view.wide else "",
         "MM.Use": lang(_USE_LABEL),
         "MM.Close": lang(_CLOSE_LABEL),
