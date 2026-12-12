@@ -110,8 +110,9 @@ def can_restore(
     entry = keep.get(field) or {}
     if not entry.get("has_original"):
         return False
-    if field in ART_FIELDS and classify(unwrap(str(entry.get("original") or ""))) == LOCAL \
-            and not str(fs.get("source") or "").endswith(USER_SOURCE_SUFFIX):
+    local_original = (field in ART_FIELDS
+                      and classify(unwrap(str(entry.get("original") or ""))) == LOCAL)
+    if local_original and not str(fs.get("source") or "").endswith(USER_SOURCE_SUFFIX):
         return False
     return holds_written_value(field, current, fs, entry)
 
@@ -129,10 +130,9 @@ def restore_field(
     (nothing written), LOCK_FAILED (nothing written), FAILED (Kodi refused
     the write; the lock is put back as it was), ORIGINAL_GONE (the local
     file a pick replaced no longer exists; nothing written) or
-    EPISODES_NOT_MOVED (a show
-    title was restored, but its episode rows keep the old key and start
-    over at the next scan). Provenance is left alone: the field now holds
-    the original, not a value MetaMender wrote.
+    EPISODES_NOT_MOVED (a show title was restored, but its episode rows
+    keep the old key and start over at the next scan). Provenance is left
+    alone: the field now holds the original, not a value MetaMender wrote.
     """
     if field in RESTORABLE_EXCLUDED:
         return NOT_RESTORABLE
@@ -391,15 +391,17 @@ def _enrich_set(
     """Give a set what Kodi does not, from the set planning as the next scan
     would make it (sets.describe_set): the member file whose library it
     follows, its age, its collection, its member files (its NFO state is
-    theirs), why it is left alone and the movies MetaMender moved into it. Returns (the key its rows are under, the key
-    the scan uses), the second "" for a set the scan leaves alone; None
-    when Kodi no longer has the set."""
+    theirs), why it is left alone and the movies MetaMender moved into it.
+    Returns (the key its rows are under, the key the scan uses), the second
+    "" for a set the scan leaves alone; None when Kodi no longer has the
+    set."""
     plan = describe_set(setid, libraries, tracker)
     if plan is None:
         return None
     item.update(
         file=plan.file, premiered=plan.premiered, collection_id=plan.collection_id,
-        member_files=plan.member_files, set_reason=plan.reason, set_reason_name=_set_reason_name(plan, libraries),
+        member_files=plan.member_files, set_reason=plan.reason,
+        set_reason_name=_set_reason_name(plan, libraries),
         set_moves=_moves_into(tracker, setid),
     )
     if plan.reason is None and plan.collection_id:

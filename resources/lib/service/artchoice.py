@@ -67,12 +67,12 @@ from resources.lib.engine.artpick import (
 )
 from resources.lib.engine.protect import fingerprint
 from resources.lib.engine.scan import (
-    _image_languages,
-    _item_title,
     candidate_fields,
     folder_language_rules,
+    image_languages,
     item_kodi_ids,
     item_nfo_state,
+    item_title,
 )
 from resources.lib.engine.scanctx import kodi_form
 from resources.lib.providers.languages import tmdb_language
@@ -194,7 +194,7 @@ def _save_pick(
         ok = (
             (saved.tracked or (
                 tracker.upsert_item(
-                    mt, ident, title=_item_title(item, opened.media_type),
+                    mt, ident, title=item_title(item, opened.media_type),
                     tmdb_id=tmdb_id, imdb_id=imdb_id, tvdb_id=tvdb_id) != -1
                 and tracker.update_last_seen(mt, ident, date.today().isoformat())))
             and tracker.set_locked(mt, ident, field, True)
@@ -416,7 +416,7 @@ def _gather(media_type: MediaType, kodi_id: int, field: str) -> Union[_Slot, _Re
         verdict=verdict,
         nfo_unknown=state == UNREACHABLE,
         unmanaged=unmanaged,
-        image_languages=_image_languages(language, fallback_lang),
+        image_languages=image_languages(language, fallback_lang),
         tmdb_language=tmdb_language(language),
         api_key=str(settings.get("tmdb_api_key") or ""),
         fanart_client_key=str(settings.get("fanart_client_key") or ""),

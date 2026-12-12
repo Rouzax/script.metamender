@@ -372,7 +372,7 @@ def content_age_days(
         return None
 
 
-def _item_title(item: dict[str, Any], media_type: MediaType) -> str:
+def item_title(item: dict[str, Any], media_type: MediaType) -> str:
     """Build the display title for an item (logging/UI, not the tracker key).
 
     The tracker key is produced separately by compute_identity. Movies and TV
@@ -754,7 +754,7 @@ def item_nfo_state(media_type: MediaType, item: dict[str, Any]) -> str:
     return nfo_state(kind, str(item.get("file") or ""))
 
 
-def _image_languages(language: str, fallback_lang: str) -> tuple[str, ...]:
+def image_languages(language: str, fallback_lang: str) -> tuple[str, ...]:
     """The languages to ask images in: the folder's, then its fallback when
     different, then English for the last resort (textless ones always come
     along)."""
@@ -1858,7 +1858,7 @@ def run_scan(
         if not reset:
             _yield_to_playback(shared, monitor, stats["processed"])
 
-        title = _item_title(item, media_type)
+        title = item_title(item, media_type)
         file_path = item.get("file", "")
         # An item in no library has no settings to scan it with, on Update
         # now too; it is not tracked, so it leaves no trace.
@@ -2262,7 +2262,7 @@ def run_scan(
         if TMDB_ART_FIELDS.intersection(nonfinal):
             # The primary fetch brings TMDB's posters, backdrops and logos
             # along; fanart.tv-only art does not need them.
-            ctx = replace(ctx, image_languages=_image_languages(language, fallback_lang))
+            ctx = replace(ctx, image_languages=image_languages(language, fallback_lang))
         tmdb_lang = tmdb_language(language)
         fetch_primary = {
             "episode": _fetch_episode, "season": _fetch_season,

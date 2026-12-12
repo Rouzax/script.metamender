@@ -105,15 +105,23 @@ def pick_ids(
     return PickIds(_str_id(tmdb_id), _str_id(imdb_id), _str_id(tvdb_id), season)
 
 
+def _tmdb_asks(media_type: MediaType, ids: PickIds, field: str) -> bool:
+    """Whether TMDB has the slot's type and an id to be asked with; a
+    season needs its number too."""
+    if field in FANART_ONLY_FIELDS or not ids.tmdb:
+        return False
+    if media_type.name == "season":
+        return ids.season is not None
+    return media_type.name in ("movie", "tvshow", "set")
+
+
 def _tmdb_fetch(
     media_type: MediaType, ids: PickIds, image_languages: tuple[str, ...],
     tmdb_language: str, api_key: str,
-) -> Optional[Callable[[], Any]]:
-    """The TMDB request for the item's record, or None when there is no id
-    to ask with."""
-    if not ids.tmdb:
-        return None
-    tmdb_id = ids.tmdb
+) -> Callable[[], Any]:
+    """The TMDB request for the item's record, for an item _tmdb_asks
+    allows."""
+    tmdb_id = str(ids.tmdb)
     if media_type.name == "movie":
         return lambda: tmdb.fetch_movie(
             tmdb_id, api_key, tmdb_language, image_languages=image_languages)
@@ -122,20 +130,18 @@ def _tmdb_fetch(
             tmdb_id, api_key, tmdb_language, image_languages=image_languages)
     if media_type.name == "set":
         return lambda: tmdb.fetch_collection(tmdb_id, api_key, image_languages)
-    if media_type.name == "season" and ids.season is not None:
-        season = ids.season
+    season = int(ids.season or 0)
 
-        def season_record() -> Any:
-            # As the scan's season pass: posters that are the same file as
-            # one of the show's own are left out.
-            show = tmdb.fetch_tvshow(
-                tmdb_id, api_key, tmdb_language, image_languages=image_languages)
-            if show is None:
-                return None
-            posters = tmdb.fetch_season_posters(tmdb_id, season, api_key, image_languages)
-            return {"posters": drop_show_copies(posters or [], show.get("posters") or [])}
-        return season_record
-    return None
+    def season_record() -> Any:
+        # As the scan's season pass: posters that are the same file as one
+        # of the show's own are left out.
+        show = tmdb.fetch_tvshow(
+            tmdb_id, api_key, tmdb_language, image_languages=image_languages)
+        if show is None:
+            return None
+        posters = tmdb.fetch_season_posters(tmdb_id, season, api_key, image_languages)
+        return {"posters": drop_show_copies(posters or [], show.get("posters") or [])}
+    return season_record
 
 
 def _fanart_fetch(
@@ -154,7 +160,7 @@ def can_ask(media_type: MediaType, ids: PickIds, field: str) -> bool:
     when neither has an id to be asked with."""
     if _fanart_fetch(media_type, ids, "") is not None:
         return True
-    return field not in FANART_ONLY_FIELDS and _tmdb_fetch(media_type, ids, (), "", "") is not None
+    return _tmdb_asks(media_type, ids, field)
 
 
 def _classify(fetch: Callable[[], Any], images: Callable[[Any], Any], site: str) -> SiteAnswer:
@@ -190,19 +196,19 @@ def fetch_candidates(
     seconds pass; a site still out then is SITE_DOWN and its late answer is
     dropped. TMDB is not asked for a fanart.tv-only type, nor without an API
     key (SITE_NO_KEY)."""
-    tmdb_fetch = None if field in FANART_ONLY_FIELDS else _tmdb_fetch(
-        media_type, ids, image_languages, tmdb_language, api_key)
-    no_key = tmdb_fetch is not None and not api_key
-    if no_key:
-        tmdb_fetch = None
+    tmdb_asked = _tmdb_asks(media_type, ids, field)
+    no_key = tmdb_asked and not api_key
+    tmdb_fetch = _tmdb_fetch(
+        media_type, ids, image_languages, tmdb_language, api_key,
+    ) if tmdb_asked and api_key else None
     fanart_fetch = _fanart_fetch(media_type, ids, fanart_client_key)
     tmdb_key = TMDB_IMAGES.get(field, "")
     jobs: dict[str, tuple[Callable[[], Any], Callable[[Any], Any]]] = {}
     if tmdb_fetch is not None:
         jobs["tmdb"] = (tmdb_fetch, lambda record: record.get(tmdb_key))
     if fanart_fetch is not None:
-        jobs["fanart"] = (
-            fanart_fetch, lambda answer: fanart_slot_images(answer, field, media_type.name, ids.season))
+        jobs["fanart"] = (fanart_fetch, lambda answer: fanart_slot_images(
+            answer, field, media_type.name, ids.season))
 
     answers: dict[str, SiteAnswer] = {}
     lock = threading.Lock()

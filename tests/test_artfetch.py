@@ -13,7 +13,7 @@ import pytest
 from resources.lib.constants import FANART_API_KEY
 from resources.lib.data.media_types import MOVIE, SEASON, SET, TVSHOW
 from resources.lib.engine.art import Poster
-from resources.lib.engine.scan import _image_languages
+from resources.lib.engine.scan import image_languages
 from resources.lib.service import artfetch
 from resources.lib.service.artfetch import (
     SITE_DOWN,
@@ -111,7 +111,7 @@ def test_unexpected_error_is_down() -> None:
 
 
 def test_tmdb_request_carries_the_scans_languages() -> None:
-    languages = _image_languages("nl-NL", "de-DE")
+    languages = image_languages("nl-NL", "de-DE")
     with patch(_TMDB) as tmdb, patch(_FANART) as fanart:
         tmdb.fetch_movie.return_value = {"posters": [_TMDB_POSTER]}
         fanart.fetch_movie_art.return_value = None
@@ -292,6 +292,13 @@ def test_no_tmdb_key_skips_tmdb() -> None:
     tmdb.fetch_movie.assert_not_called()
     assert result.tmdb == (SITE_NO_KEY, None)
     assert result.fanart.status == SITE_OK
+
+
+def test_no_tmdb_key_builds_no_tmdb_request() -> None:
+    with patch.object(artfetch, "_tmdb_fetch") as build, patch(_FANART):
+        result = _fetch(MOVIE, _MOVIE_IDS, api_key="")
+    build.assert_not_called()
+    assert result.tmdb == (SITE_NO_KEY, None)
 
 
 def test_no_tmdb_key_is_not_reported_for_a_fanart_only_field() -> None:
