@@ -20,6 +20,7 @@ from resources.lib.service.artfetch import (
     SITE_NONE,
     SITE_OK,
     PickIds,
+    can_ask,
     fetch_candidates,
     pick_ids,
 )
@@ -304,6 +305,22 @@ def test_pick_ids_season_and_set() -> None:
     assert pick_ids(SEASON, season, None) == PickIds("1399", None, None, 2)
     assert pick_ids(SET, {"collection_id": "2344"}, None) == PickIds("2344", None, None, None)
     assert pick_ids(SET, {"collection_id": None}, None) == PickIds(None, None, None, None)
+
+
+@pytest.mark.parametrize("media_type, ids, field, expected", [
+    (MOVIE, PickIds(None, "tt0133093", None, None), "poster", True),
+    (MOVIE, PickIds("603", None, None, None), "banner", True),
+    (MOVIE, PickIds(None, None, None, None), "poster", False),
+    (TVSHOW, PickIds("1399", None, None, None), "poster", True),
+    (TVSHOW, PickIds("1399", None, None, None), "banner", False),
+    (SEASON, PickIds("1399", None, None, None), "poster", False),
+    (SEASON, PickIds("1399", None, None, 2), "poster", True),
+    (SET, PickIds(None, None, None, None), "poster", False),
+])
+def test_can_ask_when_a_site_has_an_id(media_type, ids, field, expected) -> None:
+    with patch(_TMDB) as tmdb, patch(_FANART) as fanart:
+        assert can_ask(media_type, ids, field) is expected
+    assert not tmdb.mock_calls and not fanart.mock_calls
 
 
 def test_fetch_error_is_logged() -> None:

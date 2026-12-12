@@ -76,7 +76,7 @@ _VERDICT_REASONS = {
 }
 
 # Brand names, not translated.
-_SITE_NAMES = {"tmdb": "TMDB", "fanart": "fanart.tv"}
+SITE_NAMES = {"tmdb": "TMDB", "fanart": "fanart.tv"}
 # Art types whose preview is wider than tall.
 _WIDE_FIELDS = frozenset({"fanart", "banner", "landscape", "clearlogo"})
 # The only language codes the sites use; anything else may carry Kodi label
@@ -102,9 +102,9 @@ class PickerInputs(NamedTuple):
     locked: bool
     verdict: Optional[str]
     nfo_unknown: bool
+    media_type: str
     no_ids: bool = False
     season: Optional[int] = None
-    media_type: str = ""
 
 
 class PickerRow(NamedTuple):
@@ -287,7 +287,7 @@ def build_picker(
 
     answered = {"tmdb": tmdb, "fanart": fanart}
     sites = ", ".join(
-        _SITE_NAMES[provider] for provider in providers
+        SITE_NAMES[provider] for provider in providers
         if answered[provider].status not in _FAILED and answered[provider].record is not None
     )
     field_label = lang(FIELD_LABELS.get(field, 0)) or field

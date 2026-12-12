@@ -10,7 +10,7 @@ Logging: none (the session logs what it does).
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, cast
 
@@ -113,7 +113,15 @@ def first_field_position(entries: list[ListEntry]) -> int:
     return 0
 
 
-def skip_heading(entries: list[ListEntry], position: int, step: int) -> int:
+class _Entry(Protocol):
+    """A list entry as skip_heading sees it (ListEntry, the art picker's
+    PickerEntry)."""
+
+    @property
+    def heading(self) -> bool: ...
+
+
+def skip_heading(entries: Sequence[_Entry], position: int, step: int) -> int:
     """The row to select when a move left the list on ``position``: past a
     heading in the direction of the move, or back the other way at an end."""
     for direction in (step, -step):

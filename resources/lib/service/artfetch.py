@@ -165,6 +165,14 @@ def _fanart_fetch(
     return None
 
 
+def can_ask(media_type: MediaType, ids: PickIds, field: str) -> bool:
+    """Whether fetch_candidates would ask any site for ``field``: False
+    when neither has an id to be asked with."""
+    if _fanart_fetch(media_type, ids, "") is not None:
+        return True
+    return field not in FANART_ONLY_FIELDS and _tmdb_fetch(media_type, ids, (), "", "") is not None
+
+
 def _classify(fetch: Callable[[], Any], images: Callable[[Any], Any], site: str) -> SiteAnswer:
     try:
         record = fetch()

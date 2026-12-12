@@ -7,7 +7,8 @@ Logging:
         - details.open_invalid (WARNING): Details asked for an unsupported
           type or a bad id
         - details.open_notfound (WARNING): The item is not in the library
-        - details.locked (INFO): Restore or Unlock skipped, a scan is running
+        - details.locked (INFO): Restore, Keep, Unlock or Choose image
+          skipped, a scan is running
         - details.restored / details.restore_changed / details.restore_failed
           (cause=lock: the lock could not be saved; cause=kodi: Kodi refused)
         - details.rekey_failed (WARNING): A show title was restored but its
@@ -354,8 +355,8 @@ def _enrich_set(
 ) -> tuple[str, str] | None:
     """Give a set what Kodi does not, from the set planning as the next scan
     would make it (sets.describe_set): the member file whose library it
-    follows, its age, its collection, why it is left alone and the movies
-    MetaMender moved into it. Returns (the key its rows are under, the key
+    follows, its age, its collection, its member files (its NFO state is
+    theirs), why it is left alone and the movies MetaMender moved into it. Returns (the key its rows are under, the key
     the scan uses), the second "" for a set the scan leaves alone; None
     when Kodi no longer has the set."""
     plan = describe_set(setid, libraries, tracker)
@@ -363,7 +364,7 @@ def _enrich_set(
         return None
     item.update(
         file=plan.file, premiered=plan.premiered, collection_id=plan.collection_id,
-        set_reason=plan.reason, set_reason_name=_set_reason_name(plan, libraries),
+        member_files=plan.member_files, set_reason=plan.reason, set_reason_name=_set_reason_name(plan, libraries),
         set_moves=_moves_into(tracker, setid),
     )
     if plan.reason is None and plan.collection_id:
@@ -643,8 +644,13 @@ class DetailsSession:
             notify(lang(32591))  # Kodi did not accept the restore
 
     def choose_image(self, row: DetailRow) -> None:
-        """The row's Choose image button; the art picker service opens the picker."""
-        return
+        """The row's Choose image button: fetch the slot's candidates, show
+        the picker and write the chosen image. It takes the scan lock and
+        reports the result itself."""
+        # artchoice imports this module (identity and set planning).
+        from resources.lib.service import artchoice
+
+        artchoice.choose_image(self, row)
 
 
 def open_details(dbtype: str, dbid: str) -> None:

@@ -572,11 +572,14 @@ def test_session_runs_the_action_pressed_not_the_first(opened):
     assert plot.actions == ("restore",) and not plot.locked
 
 
-def test_session_choose_image_is_left_to_the_picker(opened):
+def test_session_choose_image_opens_the_picker(opened):
+    from resources.lib.service import artchoice
+
     details.open_details("movie", "7")
     session, view = opened["shown"][0]
-    assert session.choose_image(view.rows[1]) is None
-    assert opened["calls"]["acquire"] == 0
+    with patch.object(artchoice, "choose_image", return_value=artchoice.PICKED) as choose:
+        assert session.choose_image(view.rows[1]) is None
+    choose.assert_called_once_with(session, view.rows[1])
 
 
 @pytest.mark.parametrize("failure", ["refused", "raised"])

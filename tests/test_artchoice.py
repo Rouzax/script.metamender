@@ -2,15 +2,21 @@
 from __future__ import annotations
 
 import sqlite3
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from resources.lib.data.libraries import Library, LibraryConfig
 from resources.lib.data.media_types import MOVIE, SEASON, SET, TVSHOW
+from resources.lib.data.nfo import NFO, NO_NFO, UNREACHABLE
 from resources.lib.data.tracker import REASON_LOCKED, TrackerDB
+from resources.lib.engine.art import Poster
 from resources.lib.engine.protect import fingerprint
 from resources.lib.service import artchoice
+from resources.lib.service.artfetch import SITE_NONE, SITE_OK, Candidates, SiteAnswer
 from resources.lib.service.artchoice import Opened
+from resources.lib.ui.artpicker_model import PickerRow
+from resources.lib.ui.details_model import DetailRow
 
 IDENT = "tmdb:949"
 NOW = "https://image.tmdb.org/t/p/original/now.jpg"
@@ -399,3 +405,351 @@ def test_missing_local_file_is_kept_even_when_ours(db, monkeypatch, state, expec
     assert result == artchoice.PICKED
     assert asked == [(local, "/movies/Heat.mkv")]
     assert db.get_keep("movie", IDENT)["poster"]["original"] == expected
+
+
+# ---------------------------------------------------------------------------
+# choose_image: the Choose image button from open to write
+# ---------------------------------------------------------------------------
+
+_PICK_STRINGS = {
+    32344: "A scan is already running", 32719: "Poster", 32733: "{} · Season {}", 32797: "Looking up images...",
+    32573: "{} ({} votes)", 32624: "{} · {}", 32789: "Listed twice",
+    32798: "image changed", 32799: "not saved", 32800: "Kodi refused",
+    32801: "cannot be used", 32803: "No images", 32805: "no ids", 32814: "{} images from {}",
+}
+POSTER_ROW = DetailRow("poster", "Poster", "art", "", "Poster", [("", "x")],
+                       ("choose",), image=NOW)
+
+
+def _chosen_row(url=CHOSEN, provider="tmdb"):
+    return PickerRow(url, url, provider, "nl", "Dutch", "7.0 (20 votes)", "", False, False)
+
+
+class _Session:
+    def __init__(self, media_type=MOVIE, kodi_id=7):
+        self.media_type = media_type
+        self.kodi_id = kodi_id
+
+
+@pytest.fixture
+def picker(db, db_path, monkeypatch):
+    """choose_image with a real tracker and fake Kodi, sites, dialog and window."""
+    state = {
+        "item": _item(), "lock_free": True, "locked": False, "fetches": [],
+        "windows": [], "notes": [], "row": _chosen_row(), "nfo": NO_NFO,
+        "candidates": Candidates(
+            SiteAnswer(SITE_OK, {"posters": [Poster(CHOSEN, "tmdb", "nl", (7.0, 20))]}),
+            SiteAnswer(SITE_NONE, None), False),
+        "dialog": MagicMock(), "updates": [],
+    }
+    state["dialog"].iscanceled.return_value = False
+
+    def acquire():
+        if not state["lock_free"] or state["locked"]:
+            return False
+        state["locked"] = True
+        return True
+
+    def release():
+        state["locked"] = False
+
+    def fetch(*args, **kwargs):
+        state["fetches"].append((args, kwargs))
+        result = state["candidates"]
+        if isinstance(result, Exception):
+            raise result
+        if callable(result):
+            return result(kwargs.get("should_stop") or args[7])
+        return result
+
+    def window(view):
+        state["windows"].append((view, state["locked"]))
+        return state["row"]
+
+    def update(kodi_id, media_type, title, **fields):
+        state["updates"].append(fields)
+        return True
+
+    gui = MagicMock()
+    gui.DialogProgress.return_value = state["dialog"]
+    monkeypatch.setattr(artchoice, "xbmcgui", gui)
+    monkeypatch.setattr(artchoice, "acquire_scan_lock", acquire)
+    monkeypatch.setattr(artchoice, "release_scan_lock", release)
+    monkeypatch.setattr(artchoice, "fetch_candidates", fetch)
+    monkeypatch.setattr(artchoice, "show_picker_window", window)
+    monkeypatch.setattr(artchoice, "notify", state["notes"].append)
+    monkeypatch.setattr(artchoice, "lang", lambda i: _PICK_STRINGS.get(i, "#%d" % i))
+    # Details' heading names a season, as the picker's heading does.
+    monkeypatch.setattr(artchoice.details, "lang", lambda i: _PICK_STRINGS.get(i, "#%d" % i))
+    monkeypatch.setattr(artchoice, "language_name", lambda code: {"nl": "Dutch"}.get(code, ""))
+    monkeypatch.setattr(artchoice, "nfo_state", lambda kind, path: state["nfo"])
+    monkeypatch.setattr(artchoice.kodi, "get_item_by_id",
+                        lambda mt, kodi_id, art=False: dict(state["item"]))
+    monkeypatch.setattr(artchoice.kodi, "update_item", update)
+    monkeypatch.setattr(artchoice.details, "_get_db_path", lambda: db_path)
+    monkeypatch.setattr(artchoice.details, "_load_settings", lambda: {
+        "ui_language": "en-US", "tmdb_api_key": "key", "fanart_client_key": "",
+    })
+    monkeypatch.setattr(artchoice.details, "_load_libraries", lambda: LibraryConfig([Library(
+        path="/movies/", label="Films", included=True, language="nl-NL",
+        fallback_language="", toggles=frozenset({"art"}))]))
+    return state
+
+
+def _choose(media_type=MOVIE, kodi_id=7, row=POSTER_ROW):
+    return artchoice.choose_image(_Session(media_type, kodi_id), row)
+
+
+def _table_rows(db_path):
+    other = TrackerDB(db_path)
+    try:
+        return {table: other._conn.execute(
+            "SELECT COUNT(*) FROM {}".format(table)).fetchone()[0]
+            for table in ("field_keep", "field_status", "art_checks", "items")}
+    finally:
+        other.close()
+
+
+def test_choose_writes_the_chosen_image(picker, db_path):
+    with patch.object(artchoice, "log") as log:
+        assert _choose() == artchoice.PICKED
+    assert picker["updates"] == [{"poster": CHOSEN}]
+    assert picker["notes"] == []
+    assert not picker["locked"]
+    assert _committed_keep(db_path)["locked"] is True
+    events = [c.kwargs.get("event") for c in log.info.call_args_list]
+    assert events[0] == "details.pick_open"
+    assert log.info.call_args_list[0].kwargs["field"] == "poster"
+    assert log.info.call_args_list[0].kwargs["media_type"] == "movie"
+
+
+def test_choose_asks_the_sites_in_the_folder_language(picker):
+    _choose()
+    args, kwargs = picker["fetches"][0]
+    call = dict(zip(("media_type", "ids", "field", "image_languages", "tmdb_language",
+                     "api_key", "fanart_client_key", "should_stop"), args), **kwargs)
+    assert call["media_type"] is MOVIE and call["field"] == "poster"
+    assert call["ids"].tmdb == "949"
+    assert call["image_languages"] == ("nl", "en")
+    assert call["tmdb_language"] == "nl-NL"
+    assert call["api_key"] == "key"
+
+
+def test_the_window_shows_the_candidates_with_markers(picker):
+    _choose()
+    view, _locked = picker["windows"][0]
+    rows = [row for group in view.groups for row in group.rows]
+    assert [r.url for r in rows] == [CHOSEN]
+    assert rows[0].pick
+    assert view.heading == "Poster · Heat"
+
+
+def test_gathering_the_inputs_writes_nothing(picker, db_path):
+    picker["row"] = None
+    before = _table_rows(db_path)
+    picker["item"] = _item(poster="smb://nas/movies/Heat/poster.jpg")
+    with patch.object(artchoice, "local_art_state", return_value=artchoice.MISSING):
+        assert _choose() == artchoice.CANCELLED
+    assert _table_rows(db_path) == before
+
+
+def test_a_scan_running_at_open_fetches_nothing(picker):
+    picker["lock_free"] = False
+    with patch.object(artchoice, "log") as log:
+        assert _choose() == artchoice.SCAN_RUNNING
+    assert picker["fetches"] == [] and picker["windows"] == []
+    assert picker["notes"] == ["A scan is already running"]
+    assert log.info.call_args.kwargs["event"] == "details.locked"
+
+
+def test_the_scan_lock_is_not_held_while_the_window_is_open(picker):
+    _choose()
+    assert picker["windows"][0][1] is False
+
+
+def test_cancel_during_the_fetch_opens_no_window(picker):
+    def cancelled(should_stop):
+        picker["dialog"].iscanceled.return_value = True
+        assert should_stop()
+        return Candidates(SiteAnswer(SITE_NONE, None), SiteAnswer(SITE_NONE, None), True)
+
+    picker["candidates"] = cancelled
+    assert _choose() == artchoice.CANCELLED
+    assert picker["windows"] == [] and picker["updates"] == []
+    assert not picker["locked"]
+    picker["dialog"].close.assert_called_once()
+
+
+def test_kodi_shutting_down_stops_the_fetch(picker, monkeypatch):
+    seen = []
+
+    class Aborting:
+        def abortRequested(self):
+            return True
+
+    monkeypatch.setattr(artchoice.xbmc, "Monitor", Aborting)
+
+    def stopped(should_stop):
+        seen.append(should_stop())
+        return Candidates(SiteAnswer(SITE_NONE, None), SiteAnswer(SITE_NONE, None), True)
+
+    picker["candidates"] = stopped
+    assert _choose() == artchoice.CANCELLED
+    assert seen == [True] and picker["windows"] == []
+
+
+def test_a_scan_running_at_use_writes_nothing(picker, db_path):
+    def window(view):
+        picker["lock_free"] = False
+        return picker["row"]
+
+    with patch.object(artchoice, "show_picker_window", window), \
+            patch.object(artchoice, "log") as log:
+        assert _choose() == artchoice.SCAN_RUNNING
+    assert picker["updates"] == []
+    assert _committed_keep(db_path) is None
+    assert log.info.call_args.kwargs["event"] == "details.locked"
+    assert picker["notes"] == ["A scan is already running"]
+
+
+def test_closing_the_window_writes_nothing(picker):
+    picker["row"] = None
+    assert _choose() == artchoice.CANCELLED
+    assert picker["updates"] == [] and picker["notes"] == []
+
+
+def test_a_fetch_error_is_logged_told_and_closes_the_dialog(picker):
+    picker["candidates"] = RuntimeError("boom")
+    with patch.object(artchoice, "log") as log:
+        assert _choose() == artchoice.SAVE_FAILED
+    assert log.exception.call_args.kwargs["event"] == "details.error"
+    assert log.exception.call_args.kwargs["field"] == "poster"
+    assert picker["notes"] == ["Kodi refused"]
+    picker["dialog"].close.assert_called_once()
+    assert picker["windows"] == [] and not picker["locked"]
+
+
+def test_an_error_in_the_write_releases_the_lock(picker, monkeypatch):
+    monkeypatch.setattr(artchoice, "write_pick", MagicMock(side_effect=sqlite3.OperationalError))
+    closed = []
+    monkeypatch.setattr(TrackerDB, "close", lambda self: closed.append(self))
+    assert _choose() == artchoice.SAVE_FAILED
+    assert not picker["locked"]
+    assert closed
+    assert picker["notes"] == ["Kodi refused"]
+
+
+def test_a_message_from_the_model_opens_no_window(picker):
+    picker["candidates"] = Candidates(
+        SiteAnswer(SITE_NONE, None), SiteAnswer(SITE_NONE, None), False)
+    assert _choose() == artchoice.CANCELLED
+    assert picker["windows"] == []
+    assert picker["notes"] == ["No images"]
+
+
+def test_an_item_without_ids_fetches_nothing(picker):
+    picker["item"] = _item(uniqueid={})
+    assert _choose() == artchoice.CANCELLED
+    assert picker["fetches"] == [] and picker["windows"] == []
+    assert picker["notes"] == ["no ids"]
+
+
+def test_an_item_without_a_tracker_key_is_refused_at_open(picker, monkeypatch):
+    monkeypatch.setattr(artchoice.details, "_read_identity",
+                        lambda *args: ("", "", False))
+    assert _choose() == artchoice.NO_IDENTITY
+    assert picker["fetches"] == [] and picker["windows"] == []
+    assert picker["notes"] == ["no ids"]
+
+
+@pytest.mark.parametrize("outcome, note", [
+    (artchoice.CHANGED, "image changed"),
+    (artchoice.NOT_USABLE, "cannot be used"),
+    (artchoice.SAVE_FAILED, "not saved"),
+    (artchoice.KODI_REFUSED, "Kodi refused"),
+    (artchoice.NO_IDENTITY, "no ids"),
+    (artchoice.PICKED, None),
+])
+def test_each_outcome_is_told(picker, monkeypatch, outcome, note):
+    monkeypatch.setattr(artchoice, "write_pick", lambda *args: outcome)
+    assert _choose() == outcome
+    assert picker["notes"] == ([note] if note else [])
+
+
+@pytest.mark.parametrize("nfo, verdict_note", [
+    (NFO, "#32812"),
+    (UNREACHABLE, "#32813"),
+])
+def test_the_nfo_state_reaches_the_view(picker, nfo, verdict_note):
+    picker["nfo"] = nfo
+    _choose()
+    view, _locked = picker["windows"][0]
+    assert verdict_note in view.notes
+
+
+def test_a_locked_slot_shows_no_pick(picker, db):
+    db.set_locked("movie", IDENT, "poster", True)
+    db.commit()
+    _choose()
+    view, _locked = picker["windows"][0]
+    assert "#32809" in view.notes
+    assert not any(r.pick for g in view.groups for r in g.rows)
+
+
+def test_a_season_is_read_through_its_show(picker, db, monkeypatch):
+    db.upsert_item("tvshow", "tmdb:250000", "Het gouden uur", kodi_id=5, tmdb_id="250000",
+                   tvdb_id="81189")
+    db.commit()
+    items = {SEASON: SEASON_ITEM, TVSHOW: SHOW_ITEM}
+    monkeypatch.setattr(artchoice.kodi, "get_item_by_id",
+                        lambda mt, kodi_id, art=False: dict(items[mt]))
+    asked = {}
+    monkeypatch.setattr(artchoice.kodi, "get_seasons_for_scan", lambda show_id_map, tvshowid:
+                        asked.setdefault("seasons", tvshowid) and [
+                            {"season": 1, "show_seasons": [1, 2]},
+                            {"season": 2, "show_seasons": [1, 2, 3]}])
+    monkeypatch.setattr(artchoice, "nfo_state",
+                        lambda kind, path: asked.setdefault("nfo", (kind, path)) and NO_NFO)
+    monkeypatch.setattr(artchoice, "season_tie_break_for", lambda answer, season, seasons:
+                        asked.setdefault("tie", (answer, season, seasons)) and (lambda p: 0))
+    fanart_answer = {"seasons": {2: []}}
+    # The show folder is in no library: Kodi's language (en-US) is asked.
+    picker["candidates"] = Candidates(
+        SiteAnswer(SITE_OK, {"posters": [Poster(CHOSEN, "tmdb", "en", (7.0, 20))]}),
+        SiteAnswer(SITE_OK, fanart_answer), False)
+    picker["row"] = None
+    assert _choose(SEASON, 30) == artchoice.CANCELLED
+    args, _kwargs = picker["fetches"][0]
+    assert args[3] == ("en",)
+    assert args[1].tmdb == "250000" and args[1].tvdb == "81189" and args[1].season == 2
+    assert asked["seasons"] == 5
+    assert asked["nfo"] == ("tvshow", "/series/Het gouden uur/")
+    assert asked["tie"] == (fanart_answer, 2, [1, 2, 3])
+    assert picker["notes"] == []
+    view, _locked = picker["windows"][0]
+    assert view.heading == "Poster · Het gouden uur · Season 2"
+
+
+def test_show_seasons_unknown_when_kodi_fails(monkeypatch):
+    def fail(show_id_map, tvshowid):
+        raise artchoice.KodiQueryError("no answer")
+
+    monkeypatch.setattr(artchoice.kodi, "get_seasons_for_scan", fail)
+    assert artchoice._show_seasons({"tvshowid": 5, "season": 2}) == []
+
+
+def test_a_set_is_read_through_its_planning(picker, monkeypatch):
+    def enrich(tracker, libs, item, setid):
+        item.update(file="/movies/Heat.mkv", collection_id="10",
+                    member_files=("/movies/Heat.mkv",))
+        return "tmdb:10", "tmdb:10"
+
+    asked = []
+    monkeypatch.setattr(artchoice.details, "_enrich_set", enrich)
+    monkeypatch.setattr(artchoice, "set_nfo_state", lambda files: asked.append(files) or NO_NFO)
+    picker["item"] = {"setid": 3, "title": "Heat Collection", "poster": NOW}
+    picker["row"] = None
+    assert _choose(SET, 3) == artchoice.CANCELLED
+    assert asked == [("/movies/Heat.mkv",)]
+    args, _kwargs = picker["fetches"][0]
+    assert args[1].tmdb == "10"
