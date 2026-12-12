@@ -71,6 +71,7 @@ from resources.lib.engine.sets import (
     LEFT_TIE_LIBRARY,
 )
 from resources.lib.service.details import can_restore
+from resources.lib.ui.field_labels import FIELD_LABELS
 from resources.lib.utils import is_empty, lang, remove_suffix
 
 GROUP_UPDATED = "updated"
@@ -88,15 +89,6 @@ IDS_KEY = "ids"
 
 # The scan's own default for stale_threshold_days (settings.xml, daemon).
 DEFAULT_THRESHOLD_DAYS = 365
-
-_FIELD_LABELS = {
-    "plot": 32511, "title": 32512, "rating": 32513, "runtime": 32514,
-    "director": 32515, "writer": 32516, "genre": 32517, "studio": 32518,
-    "country": 32519, "tagline": 32520, "trailer": 32521, "firstaired": 32522,
-    "mpaa": 32523, "poster": 32719, "thumb": 32720, "fanart": 32744,
-    "clearlogo": 32755, "keyart": 32756, "landscape": 32757, "banner": 32758,
-    "discart": 32759, "clearart": 32760, "characterart": 32761,
-}
 
 # Brand names, not translated. A rating source is a Kodi rating slot name;
 # a certification source may be a country's own site, or "tmdb-<country>"
@@ -301,7 +293,7 @@ def _field_row(
     a field shown only for its lock is not, and gets no next-scan promise.
     ``no_country``: an unmanaged certification is left out for want of a
     usable age rating country, not because the field is switched off."""
-    label = lang(_FIELD_LABELS.get(field, 0)) or field
+    label = lang(FIELD_LABELS.get(field, 0)) or field
     entry = keep.get(field) or {}
     rating = field in RATING_FIELDS
     locked = bool(entry.get("locked")) and not rating

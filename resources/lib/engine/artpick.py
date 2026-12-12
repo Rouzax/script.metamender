@@ -67,6 +67,13 @@ def image_language(kodi_lang: str) -> str:
     return tmdb_language(kodi_lang).split("-")[0]
 
 
+def slot_languages(slot: SlotInputs) -> tuple[str, Optional[str]]:
+    """The image language codes a slot is picked in: the folder's, and the
+    fallback's (None when there is none)."""
+    fallback = image_language(slot.fallback_lang) if slot.fallback_lang.strip() else None
+    return image_language(slot.folder_lang), fallback
+
+
 def written_fp_for(keep_entry: dict[str, Any], fs: dict[str, Any]) -> Optional[str]:
     """The fingerprint of the value MetaMender last wrote to a field:
     field_keep's written_fp first, which outlives Reset tracker, else
@@ -141,8 +148,7 @@ def choose_art(slot: SlotInputs, tmdb_record: Any, fanart: Callable[[], Any]) ->
     """
     if tmdb_record is TRANSIENT:
         return TRANSIENT
-    lang = image_language(slot.folder_lang)
-    fallback = image_language(slot.fallback_lang) if slot.fallback_lang.strip() else None
+    lang, fallback = slot_languages(slot)
     return pick_art(
         slot.field, tmdb_candidates(slot.field, tmdb_record), fanart,
         slot.art_source, lang, fallback, slot.current, slot.english,
