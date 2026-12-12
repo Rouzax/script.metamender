@@ -50,7 +50,7 @@ Logging:
           fanart.tv rejected the add-on's credentials; that provider is
           disabled for the cycle, the scan continues
         - scan.art_gated (DEBUG): An art field is left alone before any fetch
-          (verdict: local, other, changed; see art.art_gate)
+          (verdict: local, other, changed; see artpick.slot_verdict)
         - scan.local_art (DEBUG): A local art file was checked; state is
           exists, missing or unreachable (data/localart.py)
         - scan.imdb_lookup_failed (ERROR): The IMDb ratings store raised
@@ -134,20 +134,24 @@ from resources.lib.data.tracker import (
 from resources.lib.engine.art import (
     ART_FIELDS,
     ENGLISH,
-    ENGLISH_SOURCE_SUFFIX,
     FANART_ONLY_FIELDS,
     GATE_CHANGED,
     GATE_LOCAL,
     LOCAL,
     TEXT_ART_FIELDS,
     TMDB_ART_FIELDS,
-    art_gate,
     classify,
-    is_placeholder_art,
     name_gate,
     unwrap,
 )
-from resources.lib.engine.artsources import image_language, resolve_art
+from resources.lib.engine.artpick import (
+    english_allowed,
+    image_language,
+    protected_refused,
+    slot_verdict,
+    written_fp_for,
+)
+from resources.lib.engine.artsources import resolve_art
 from resources.lib.engine.breaker import CircuitBreaker
 from resources.lib.engine.certchain import (
     DERIVED,
@@ -585,7 +589,7 @@ def _resolve_fields(
 
     A field in ``reopened`` runs its chain as if empty, so a fallback step may
     replace its current value (see _reopened_fallbacks). An art field in
-    ``english`` may take the English last resort (_english_allowed); one in
+    ``english`` may take the English last resort (artpick.english_allowed); one in
     ``missing`` (its local file no longer exists) is picked as if empty.
 
     Returns (outcomes keyed by Kodi field, provider values keyed by TMDB key
@@ -725,31 +729,6 @@ def _image_languages(language: str, fallback_lang: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(codes))
 
 
-def _english_allowed(
-    field: str,
-    item: dict[str, Any],
-    fs: dict[str, Any],
-    keep_entry: dict[str, Any],
-    missing: set[str],
-) -> bool:
-    """Whether the English last resort may fill this art slot: it holds no
-    art worth keeping (empty, a placeholder, a local file that no longer
-    exists), or Kodi still holds MetaMender's own English pick, which may
-    then move to a better English image or give way to a higher step.
-    English never replaces any other existing art. MetaMender's own is
-    recognised by field_keep's written_fp first, which outlives Reset
-    tracker, as _gate_art does."""
-    if field in missing:
-        return True
-    current = kodi_form(item.get(field) or "")
-    if is_placeholder_art(current):
-        return True
-    if not str(fs.get("source") or "").endswith(ENGLISH_SOURCE_SUFFIX):
-        return False
-    written_fp = keep_entry.get("written_fp") or fs.get("written_value")
-    return written_fp is not None and fingerprint(current) == written_fp
-
-
 def _art_reason(
     tracker: TrackerDB, media_type: str, identity: str, field: str,
     fs_map: dict[str, dict[str, Any]], reason: str,
@@ -771,7 +750,7 @@ def _gate_art(
     set_folder: str = "",
 ) -> None:
     """Take the art fields MetaMender may not touch out of ``decisions``
-    (art.art_gate) before anything is fetched, and record why. A field in
+    (artpick.slot_verdict) before anything is fetched, and record why. A field in
     ``missing`` holds a local file that no longer exists, fair game.
 
     The URL Kodi holds at MetaMender's first look is stored as first seen,
@@ -797,9 +776,8 @@ def _gate_art(
         first_fp = tracker.get_first_fp(media_type, identity, f)
         if first_fp is None:
             tracker.set_first_fp(media_type, identity, f, current_fp)
-        written_fp = ((keep.get(f) or {}).get("written_fp")
-                      or (fs_map.get(f) or {}).get("written_value"))
-        verdict = art_gate(f, current, current_fp, first_fp, written_fp, f in missing)
+        written_fp = written_fp_for(keep.get(f) or {}, fs_map.get(f) or {})
+        verdict = slot_verdict(f, current, first_fp, written_fp, f in missing, protected=False)
         if verdict is None:
             continue
         del decisions[f]
@@ -834,8 +812,7 @@ def _gate_set_name(
     if first_fp is None:
         tracker.set_first_fp(SET.name, identity, "title", current_fp)
         tracker.add_set_names(identity, [current])
-    written_fp = ((keep.get("title") or {}).get("written_fp")
-                  or (fs_map.get("title") or {}).get("written_value"))
+    written_fp = written_fp_for(keep.get("title") or {}, fs_map.get("title") or {})
     if name_gate(current_fp, first_fp, written_fp) is None:
         if current and folder_for(set_folder, [current]) == current:
             del decisions["title"]
@@ -894,7 +871,7 @@ def _readd_due(
         if f in RATING_FIELDS:
             differs = ratings_differ and bool(_parse_slots(fs.get("written_value")))
         else:
-            written = (keep.get(f) or {}).get("written_fp") or fs.get("written_value")
+            written = written_fp_for(keep.get(f) or {}, fs)
             current = kodi_form(item.get(f) or "") if f in ART_FIELDS else kodi_form(item.get(f))
             differs = written is not None and fingerprint(current) != written
         if differs:
@@ -924,10 +901,9 @@ def _drop_protected_art(
               if decisions[f] != FINAL]
     keep = tracker.get_keep(media_type, identity) if fields else {}
     for f in fields:
-        current = "" if f in missing else kodi_form(item.get(f) or "")
-        written_fp = ((keep.get(f) or {}).get("written_fp")
-                      or (fs_map.get(f) or {}).get("written_value"))
-        if may_write(True, current, written_fp):
+        current = kodi_form(item.get(f) or "")
+        written_fp = written_fp_for(keep.get(f) or {}, fs_map.get(f) or {})
+        if not protected_refused(current, written_fp, f in missing):
             continue
         del decisions[f]
         _art_reason(tracker, media_type, identity, f, fs_map, reason)
@@ -958,7 +934,7 @@ def _keep_originals(
     keep = tracker.get_keep(media_type, identity) if fields else {}
     for f in fields:
         current = kodi_form(item.get(f))
-        ours = (keep.get(f) or {}).get("written_fp") or fs_map.get(f, {}).get("written_value")
+        ours = written_fp_for(keep.get(f) or {}, fs_map.get(f) or {})
         if f not in missing and fingerprint(current) == ours:
             continue
         if current is None:
@@ -2286,7 +2262,7 @@ def run_scan(
         due_keep = tracker.get_keep(media_type.name, identity) if art_due else {}
         english = {
             f for f in art_due
-            if _english_allowed(f, item, fs_map.get(f) or {}, due_keep.get(f) or {}, missing)
+            if english_allowed(f, item, fs_map.get(f) or {}, due_keep.get(f) or {}, missing)
         }
         outcomes, values, providers = _resolve_fields(
             ctx, item, identity, primary, ids, language, fallback_lang, nonfinal,

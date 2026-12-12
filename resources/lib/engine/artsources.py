@@ -4,7 +4,9 @@ poster, fanart, clear logo, key art and the fanart.tv-only types) picked
 from TMDB's and fanart.tv's images.
 
 Whether the slot may be touched at all is decided before any fetch
-(art.art_gate in run_scan); this module only answers what the image should be.
+(artpick.slot_verdict in run_scan); this module gathers the candidates and
+lets artpick.choose_art, which the Choose image picker shares, answer what
+the image should be.
 
 Logs under the 'scan' logger; the events are listed in engine/scan.py.
 """
@@ -18,8 +20,12 @@ from resources.lib.engine.art import (
     TEXTLESS_SOURCE_SUFFIX,
     Poster,
     is_placeholder_art,
-    pick_art,
-    season_tie_break,
+)
+from resources.lib.engine.artpick import (
+    FANART_KEYS,
+    SlotInputs,
+    choose_art,
+    season_tie_break_for,
 )
 from resources.lib.engine.chain import TRANSIENT, FieldOutcome
 from resources.lib.engine.fetch import _Primary
@@ -27,23 +33,9 @@ from resources.lib.engine.ids import _Ids
 from resources.lib.engine.scanctx import _call_provider, _ScanCtx
 from resources.lib.engine.text import _TextSources
 from resources.lib.providers import fanart
-from resources.lib.providers.languages import tmdb_language
 
 _TRANSIENT_OUTCOME = FieldOutcome(transient=True, value=None, from_fallback=False)
 _ANSWERED_EMPTY = FieldOutcome(transient=False, value=None, from_fallback=False)
-
-# The TMDB images list each art type both sites offer is picked from.
-_TMDB_IMAGES = {
-    "poster": "posters", "keyart": "posters", "fanart": "backdrops", "clearlogo": "logos",
-}
-# fanart.tv has no key art type: key art is a poster without text, as in
-# Kodi's own fanart.tv mapping.
-_FANART_KEYS = {"keyart": "poster"}
-
-
-def image_language(kodi_lang: str) -> str:
-    """The bare ISO 639-1 code TMDB and fanart.tv tag images with."""
-    return tmdb_language(kodi_lang).split("-")[0]
 
 
 def _fanart_answer(
@@ -74,7 +66,7 @@ def _fanart_images(
     no id to ask with), or TRANSIENT. One answer per item serves all its art
     types; a season's posters come from its show's answer, so one call
     covers the show and all its seasons."""
-    key = _FANART_KEYS.get(field, field)
+    key = FANART_KEYS.get(field, field)
     if ctx.media_type.name == "set":
         # fanart.tv serves a collection's art on the movies endpoint, under
         # the collection's TMDB id.
@@ -152,14 +144,14 @@ def _season_tie_break(
     if ctx.media_type.name != "season":
         return None
     season = int(item.get("season", 0) or 0)
-    others = [n for n in item.get("show_seasons") or [] if n != season]
     cached: list[Callable[[Poster], int]] = []
 
     def tie_break(poster: Poster) -> int:
         if not cached:
-            answer = ctx.fanart_cache.get(("tv", str(ids.tvdb))) or {}
-            seasons = answer.get("seasons") or {}
-            cached.append(season_tie_break([seasons.get(n, []) for n in others]))
+            cached.append(season_tie_break_for(
+                ctx.fanart_cache.get(("tv", str(ids.tvdb))), season,
+                item.get("show_seasons") or [],
+            ))
         return cached[0](poster)
     return tie_break
 
@@ -191,17 +183,13 @@ def resolve_art(
     """
     if field == "thumb":
         return _resolve_thumb(primary, sources, folder_lang)
-    if primary.tmdb is TRANSIENT:
-        return _TRANSIENT_OUTCOME, None
-    lang = image_language(folder_lang)
-    fallback = image_language(fallback_lang) if fallback_lang.strip() else None
-    images = _TMDB_IMAGES.get(field)
-    pick = pick_art(
-        field,
-        ((primary.tmdb or {}).get(images) or []) if images else [],
+    slot = SlotInputs(
+        field, ctx.art_source, folder_lang, fallback_lang, current, english,
+        _season_tie_break(ctx, sources.item, ids),
+    )
+    pick = choose_art(
+        slot, primary.tmdb,
         lambda: _fanart_images(ctx, sources.item, primary, ids, identity, field),
-        ctx.art_source, lang, fallback, current, english,
-        tie_break=_season_tie_break(ctx, sources.item, ids),
     )
     if pick is TRANSIENT:
         return _TRANSIENT_OUTCOME, None

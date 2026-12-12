@@ -1408,7 +1408,7 @@ def test_english_pick_changed_outside_is_not_ours_any_more(
 
 
 def test_english_allowed_rules():
-    from resources.lib.engine.scan import _english_allowed
+    from resources.lib.engine.artpick import english_allowed as _english_allowed
 
     ours = {"source": "tmdb:english", "written_value": fingerprint(EN_POSTER)}
     assert _english_allowed("poster", {"poster": ""}, {}, {}, set())
@@ -1717,6 +1717,25 @@ def test_season_tie_break_never_beats_more_likes(tmp_path, kodi_stubs):
         2: [_fanart(_batch_url("c", batch + 100), "en", likes=1)],
     }}
     assert _fanart_season_scan(tmp_path, answer, "", seasons=(1, 2)) == liked
+
+
+def test_season_scan_writes_the_shared_pick(tmp_path, kodi_stubs):
+    """The Choose image picker's marker is artpick.choose_art: on the same
+    show answer it is the poster a season scan writes."""
+    from resources.lib.engine.artpick import SlotInputs, choose_art, season_tie_break_for
+
+    batch = 0x60000000
+    lone, together = _batch_url("a", batch + 10 * 86400), _batch_url("b", batch)
+    answer = {"show": {}, "seasons": {
+        1: [_fanart(lone, "en", likes=3), _fanart(together, "en", likes=3)],
+        2: [_fanart(_batch_url("c", batch + 100), "en", likes=1)],
+    }}
+    slot = SlotInputs("poster", "fanart", "en-US", "", "", True,
+                      season_tie_break_for(answer, 1, [1, 2]))
+
+    pick = choose_art(slot, {"posters": []}, lambda: answer["seasons"][1])
+
+    assert pick.url == _fanart_season_scan(tmp_path, answer, "", seasons=(1, 2)) == together
 
 
 @patch("resources.lib.data.kodi.update_item", return_value=True)
