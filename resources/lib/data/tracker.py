@@ -569,8 +569,9 @@ class TrackerDB:
             status=status,
         )
 
-    def update_last_seen(self, media_type: str, identity: str, today: str) -> None:
-        """Record that this item was present in the Kodi library on `today`."""
+    def update_last_seen(self, media_type: str, identity: str, today: str) -> bool:
+        """Record that this item was present in the Kodi library on `today`.
+        False when the write failed."""
         try:
             self._conn.execute(
                 "UPDATE items SET last_seen = ? WHERE media_type = ? AND identity = ?",
@@ -583,11 +584,15 @@ class TrackerDB:
                 media_type=media_type,
                 identity=identity,
             )
+            return False
+        return True
 
     def prune_orphans(self, media_type: str, cutoff: str) -> int:
         """Delete items of this type whose last_seen is older than `cutoff`.
 
         Items with a NULL last_seen are kept (never confirmed present yet).
+        A row Choose image made is stamped when the pick is saved, so it
+        goes like any other once its item has left Kodi.
         Associated field_status, field_keep, art_seen and art_checks rows are
         deleted too, and a set's names or a movie's set move and set sighting.
         `cutoff` is an ISO date string (callers pass today minus the

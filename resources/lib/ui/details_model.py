@@ -668,9 +668,12 @@ def header_line(
 ) -> str:
     """"Dutch folder · last looked at 12 Nov 2026": the folder language's
     display name and when MetaMender last looked at the item (its last scan
-    pass, else its latest field check)."""
+    pass, else its latest field check). Every scan pass stores the item's
+    Kodi id, so a row without one was made by Choose image and its
+    last_seen is the pick's, not a look."""
     folder = lang(32568).format(folder_language) if folder_language else lang(32569)
-    seen = (item_row or {}).get("last_seen") or max(
+    row = item_row or {}
+    seen = (row.get("last_seen") if row.get("kodi_id") is not None else "") or max(
         (str(fs["fetched_at"]) for fs in fs_map.values() if fs.get("fetched_at")),
         default="",
     )

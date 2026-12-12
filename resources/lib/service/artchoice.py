@@ -37,6 +37,7 @@ Logging:
 from __future__ import annotations
 
 import sqlite3
+from datetime import date
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, Union
 
 import xbmc
@@ -183,15 +184,19 @@ def _save_pick(
     offer to restore a local original. The row holds only the title and the
     ids Kodi gives, as the scan stores them, and no Kodi id: a library
     update scan selects items by an unknown Kodi id, and the row must still
-    be taken up as a new item's."""
+    be taken up as a new item's. It is stamped as seen today, so orphan
+    pruning removes it, lock included, when the item leaves Kodi before a
+    scan meets it."""
     mt, ident, field = opened.media_type.name, opened.identity, opened.field
     ours = written_fp_for(saved.keep or {}, saved.status or {})
     tmdb_id, imdb_id, tvdb_id, _untyped = item_kodi_ids(item, opened.media_type)
     try:
         ok = (
-            (saved.tracked or tracker.upsert_item(
-                mt, ident, title=_item_title(item, opened.media_type),
-                tmdb_id=tmdb_id, imdb_id=imdb_id, tvdb_id=tvdb_id) != -1)
+            (saved.tracked or (
+                tracker.upsert_item(
+                    mt, ident, title=_item_title(item, opened.media_type),
+                    tmdb_id=tmdb_id, imdb_id=imdb_id, tvdb_id=tvdb_id) != -1
+                and tracker.update_last_seen(mt, ident, date.today().isoformat())))
             and tracker.set_locked(mt, ident, field, True)
             and (_is_ours(opened, item, current, ours)
                  or tracker.keep_original(mt, ident, field, current))

@@ -64,7 +64,7 @@ def episode() -> tuple[MediaType, dict[str, Any], dict[str, Any], dict[str, Any]
     item_row = {
         "tmdb_id": "200001", "tvdb_id": "300001", "imdb_id": "tt0000001",
         "tmdb_season": 1, "number_matched": 1, "orig_title": "Departure",
-        "orig_aired": "2026-11-01", "ids_checked": TODAY, "last_seen": TODAY,
+        "orig_aired": "2026-11-01", "ids_checked": TODAY, "kodi_id": 1, "last_seen": TODAY,
         "match_note": json.dumps([
             {"site": "tmdb", "matched": "date"}, {"site": "tvdb", "matched": "date"},
         ]),
@@ -145,7 +145,7 @@ def movie() -> tuple[MediaType, dict[str, Any], dict[str, Any], dict[str, Any],
         "rating": 7.1, "votes": 48210, "poster": MOVIE_POSTER,
     }
     item_row = {"tmdb_id": "400001", "imdb_id": "tt0000002", "ids_checked": TODAY,
-                "last_seen": TODAY, "match_note": ""}
+                "kodi_id": 1, "last_seen": TODAY, "match_note": ""}
     fs_map = {
         "mpaa": _fs("updated", source="tmdb", next_retry="2026-12-12",
                     written=fingerprint("NL:12")),
@@ -231,7 +231,7 @@ def movie_set() -> tuple[MediaType, dict[str, Any], dict[str, Any], dict[str, An
                        "from_name": "How to Train Your Dragon 2 Collection",
                        "moved_on": "2026-11-10"}],
     }
-    item_row = {"tmdb_id": DRAGON_ID, "last_seen": TODAY, "match_note": ""}
+    item_row = {"tmdb_id": DRAGON_ID, "kodi_id": 3, "last_seen": TODAY, "match_note": ""}
     fs_map = {
         "title": _fs("set_folder", source="tmdb", next_retry="2026-11-26"),
         "plot": _fs("updated", source="tmdb", next_retry="2026-11-26",

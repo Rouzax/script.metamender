@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import date, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -144,9 +145,11 @@ def test_pick_on_an_untracked_item_creates_its_row(db_path, monkeypatch):
     assert (row["title"], row["tmdb_id"], row["imdb_id"], row["tvdb_id"]) == (
         "Heat", "949", "tt0113277", None)
     # Like an item the scan has never seen: no Kodi id (a library update
-    # scan still selects it as new), never scanned, never confirmed present.
+    # scan still selects it as new), never scanned. It is seen today, so
+    # orphan pruning removes it once the item leaves Kodi.
     assert row["kodi_id"] is None
-    assert row["last_scanned"] is None and row["last_seen"] is None
+    assert row["last_scanned"] is None
+    assert row["last_seen"] == date.today().isoformat()
     assert (row["status"], row["attempt_count"], row["cycle_processed"]) == ("pending", 0, 0)
     assert set(fs_map) == {"poster"}
     fs = fs_map["poster"]
@@ -167,6 +170,23 @@ def test_pick_on_an_untracked_item_creates_its_row(db_path, monkeypatch):
     assert dict(poster.lines)["From"] == "fanart.tv (chosen by you)"
     assert poster.actions[0] == ACTION_RESTORE
     assert details_model.header_line(row, fs_map, "").endswith("not checked by MetaMender yet")
+
+
+def test_a_row_the_pick_made_is_pruned_with_its_keep_row(db_path):
+    """An item removed from Kodi before any scan met it goes like any
+    other orphan: its row, its status rows and its lock."""
+    tracker = TrackerDB(db_path)
+    try:
+        assert _pick(tracker)[0] == artchoice.PICKED
+        assert tracker.prune_orphans("movie", date.today().isoformat()) == 0
+        later = (date.today() + timedelta(days=1)).isoformat()
+        assert tracker.prune_orphans("movie", later) == 1
+        assert tracker.get_item("movie", IDENT) is None
+        assert tracker.get_keep("movie", IDENT) == {}
+        assert tracker._conn.execute(
+            "SELECT COUNT(*) FROM field_status").fetchone()[0] == 0
+    finally:
+        tracker.close()
 
 
 def test_kodi_refusal_on_an_untracked_item_leaves_no_row(db_path):

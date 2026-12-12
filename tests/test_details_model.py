@@ -57,7 +57,7 @@ def _episode():
         "tmdb_id": "4104123", "tvdb_id": "9297341", "imdb_id": "tt23020114",
         "tmdb_season": 1, "number_matched": 1, "orig_title": "Amsterdam Centraal",
         "orig_aired": "2026-11-01", "match_note": "", "ids_checked": TODAY,
-        "last_seen": TODAY,
+        "kodi_id": 4, "last_seen": TODAY,
     }
     fs_map = {
         "plot": _fs("updated", source="tmdb", next_retry="2026-11-19",
@@ -281,6 +281,15 @@ def test_header_line():
     assert header_line({"last_seen": None}, fs_map, "") == (
         "No folder language · last looked at 12 Nov 2026"
     )
+
+
+def test_header_line_of_a_row_only_a_pick_made():
+    """A row without a Kodi id was made by Choose image and no scan has met
+    it: its last_seen is the pick's, not a look."""
+    picked = {"kodi_id": None, "last_seen": TODAY}
+    assert header_line(picked, {}, "") == "No folder language · not checked by MetaMender yet"
+    assert header_line(dict(picked, kodi_id=7), {}, "") == (
+        "No folder language · last looked at 12 Nov 2026")
 
 
 def test_unlocked_field_is_due_at_the_next_scan():
