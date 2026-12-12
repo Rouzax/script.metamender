@@ -58,58 +58,50 @@ def _fanart_answer(
     return answer
 
 
+def fanart_request(
+    media_type: str, tmdb_id: str | None, imdb_id: str | None, tvdb_id: str | None,
+    client_key: str,
+) -> tuple[tuple[str, str], Callable[[], Any]] | None:
+    """(cache key, request) for an item's fanart.tv answer, or None when it
+    has no id to ask with. fanart.tv serves a movie set's art on the movies
+    endpoint, under the collection's TMDB id (``tmdb_id``), and a season's
+    posters in its show's answer, so one show request covers all its
+    seasons. The scan and the Choose image picker (artfetch) both ask this
+    way."""
+    if media_type == "set":
+        if not tmdb_id:
+            return None
+        return ("collection", str(tmdb_id)), lambda: fanart.fetch_movie_art(
+            tmdb_id, None, FANART_API_KEY, client_key)
+    if media_type == "movie":
+        if not (tmdb_id or imdb_id):
+            return None
+        return ("movie", str(tmdb_id or imdb_id)), lambda: fanart.fetch_movie_art(
+            tmdb_id, imdb_id, FANART_API_KEY, client_key)
+    if media_type not in ("tvshow", "season") or not tvdb_id:
+        return None
+    return ("tv", str(tvdb_id)), lambda: fanart.fetch_show_art(
+        tvdb_id, FANART_API_KEY, client_key)
+
+
 def _fanart_images(
     ctx: _ScanCtx, item: dict[str, Any], primary: _Primary, ids: _Ids, identity: str,
     field: str,
 ) -> Any:
     """The item's fanart.tv images for an art field ([] when it has none or
     no id to ask with), or TRANSIENT. One answer per item serves all its art
-    types; a season's posters come from its show's answer, so one call
-    covers the show and all its seasons."""
+    types."""
     media_type = ctx.media_type.name
     season = int(item.get("season", 0) or 0) if media_type == "season" else None
-    if media_type == "set":
-        # fanart.tv serves a collection's art on the movies endpoint, under
-        # the collection's TMDB id.
-        collection_id = primary.tmdb_id
-        if not collection_id:
-            return []
-        answer = _fanart_answer(
-            ctx, ("collection", str(collection_id)),
-            lambda: fanart.fetch_movie_art(
-                collection_id, None, FANART_API_KEY, ctx.fanart_client_key,
-            ),
-            identity,
-        )
-        if answer is TRANSIENT:
-            return TRANSIENT
-        return fanart_slot_images(answer, field, media_type, season)
-    if media_type == "movie":
-        tmdb_id, imdb_id = primary.tmdb_id, primary.imdb_id
-        if not (tmdb_id or imdb_id):
-            return []
-        answer = _fanart_answer(
-            ctx, ("movie", str(tmdb_id or imdb_id)),
-            lambda: fanart.fetch_movie_art(
-                tmdb_id, imdb_id, FANART_API_KEY, ctx.fanart_client_key,
-            ),
-            identity,
-        )
-        if answer is TRANSIENT:
-            return TRANSIENT
-        return fanart_slot_images(answer, field, media_type, season)
-    if ids.tvdb_transient:
+    if media_type not in ("set", "movie") and ids.tvdb_transient:
         return TRANSIENT
-    tvdb_id = ids.tvdb
-    if not tvdb_id:
+    request = fanart_request(media_type, primary.tmdb_id, primary.imdb_id, ids.tvdb,
+                             ctx.fanart_client_key)
+    if request is None:
         return []
-    # The whole answer is cached: it carries the show's other art and its
+    # The whole answer is cached: a show's carries its other art and its
     # season posters too.
-    answer = _fanart_answer(
-        ctx, ("tv", str(tvdb_id)),
-        lambda: fanart.fetch_show_art(tvdb_id, FANART_API_KEY, ctx.fanart_client_key),
-        identity,
-    )
+    answer = _fanart_answer(ctx, request[0], request[1], identity)
     if answer is TRANSIENT:
         return TRANSIENT
     return fanart_slot_images(answer, field, media_type, season)

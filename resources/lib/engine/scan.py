@@ -730,6 +730,30 @@ def _field_reason(
     return REASON_NOTHING
 
 
+def folder_language_rules(
+    folder_language: str, ui_language: str,
+) -> tuple[str, frozenset[str]]:
+    """(the language an item is fetched in, the fields that only fill an
+    empty slot there). A folder without a configured language is fetched in
+    Kodi's interface language, a guess, so its text and its art with text
+    only fill empty fields. Key art has no text, so it is not held back.
+    The Choose image picker reads a slot by the same rule."""
+    if folder_language:
+        return folder_language, frozenset()
+    return ui_language, LANGUAGE_FIELDS.union(TEXT_ART_FIELDS)
+
+
+def item_nfo_state(media_type: MediaType, item: dict[str, Any]) -> str:
+    """The item's NFO state (data.nfo). A season has no NFO of its own: its
+    show's tvshow.nfo governs it, ``file`` being the show's folder. Nor has
+    a set: it is NFO-managed when all its ``member_files`` are. The Choose
+    image picker reads a slot's protection by the same rule."""
+    if media_type is SET:
+        return set_nfo_state(tuple(item.get("member_files") or ()))
+    kind = "tvshow" if media_type is SEASON else media_type.name
+    return nfo_state(kind, str(item.get("file") or ""))
+
+
 def _image_languages(language: str, fallback_lang: str) -> tuple[str, ...]:
     """The languages to ask images in: the folder's, then its fallback when
     different, then English for the last resort (textless ones always come
@@ -1952,11 +1976,7 @@ def run_scan(
             stats["skipped"] += 1
             continue
 
-        # A folder without a configured language is fetched in Kodi's
-        # interface language, a guess, so its text and its art with text
-        # only fill empty fields. Key art has no text, so it is not held back.
-        language = folder_language or ui_language
-        fill_only = frozenset() if folder_language else LANGUAGE_FIELDS.union(TEXT_ART_FIELDS)
+        language, fill_only = folder_language_rules(folder_language, ui_language)
         if fill_only and "language_unconfigured" not in ctx.logged_once:
             ctx.logged_once.add("language_unconfigured")
             log.info(
@@ -2135,13 +2155,7 @@ def run_scan(
         # as it is, ids_checked and cycle flag included, and retried later.
         nfo_managed = False
         if due:
-            # A season has no NFO of its own: its show's tvshow.nfo governs
-            # it. Nor has a set: it is NFO-managed when all its movies are.
-            if media_type is SET:
-                state = set_nfo_state(tuple(item.get("member_files") or ()))
-            else:
-                nfo_kind = "tvshow" if media_type is SEASON else media_type.name
-                state = nfo_state(nfo_kind, item.get("file", ""))
+            state = item_nfo_state(media_type, item)
             if (state == UNREACHABLE and media_type is not SET
                     and media_gone(item.get("file", ""),
                                    root=libraries.root_for(item.get("file", "")))):

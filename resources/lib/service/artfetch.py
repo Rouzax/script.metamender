@@ -24,12 +24,14 @@ import threading
 import time
 from typing import Any, Callable, NamedTuple, Optional
 
-from resources.lib.constants import FANART_API_KEY, PICKER_FETCH_DEADLINE_SEC
+from resources.lib.constants import PICKER_FETCH_DEADLINE_SEC
 from resources.lib.data.media_types import MediaType
 from resources.lib.engine.art import FANART_ONLY_FIELDS, drop_show_copies
 from resources.lib.engine.artpick import TMDB_IMAGES, fanart_slot_images
-from resources.lib.engine.scanctx import extract_ids
-from resources.lib.providers import fanart, tmdb
+from resources.lib.engine.artsources import fanart_request
+from resources.lib.engine.ids import known_ids
+from resources.lib.engine.scan import item_kodi_ids
+from resources.lib.providers import tmdb
 from resources.lib.utils import (
     ApiKeyError,
     ProviderAuthError,
@@ -87,31 +89,20 @@ def _str_id(value: Any) -> Optional[str]:
 def pick_ids(
     media_type: MediaType, item: dict[str, Any], tracked: Optional[dict[str, Any]],
 ) -> PickIds:
-    """The ids to ask with. A movie's or show's come from Kodi's uniqueids,
-    each missing one from the tracker row, a show's TheTVDB id last from an
-    untyped uniqueid; a season's from its show, as
-    details._enrich_season sets them; a set's from its collection."""
-    if media_type.name == "season":
-        season = item.get("season")
-        return PickIds(
-            _str_id(item.get("show_tmdb_id")), None, _str_id(item.get("show_tvdb_id")),
-            int(season) if season is not None else None,
-        )
-    if media_type.name == "set":
-        return PickIds(_str_id(item.get("collection_id")), None, None, None)
-    tmdb_id, imdb_id, tvdb_id, unknown_id = extract_ids(item)
-    row = tracked or {}
-    tvdb_id = tvdb_id or _str_id(row.get("tvdb_id"))
+    """The ids to ask with: those the scan starts from (ids.known_ids),
+    which for a season are its show's, as details._enrich_season sets
+    them, and for a set its collection's. A show without a TheTVDB id takes
+    an untyped uniqueid as one, as tinyMediaManager writes them; the scan
+    verifies that id with TheTVDB first, which the picker does not wait
+    for."""
+    kodi_ids = item_kodi_ids(item, media_type)
+    tmdb_id, imdb_id, tvdb_id = known_ids(kodi_ids, tracked or {})
     if media_type.name == "tvshow" and not tvdb_id:
-        # An untyped uniqueid on a show is a TheTVDB id, as tinyMediaManager
-        # writes them.
-        tvdb_id = unknown_id
-    return PickIds(
-        tmdb_id or _str_id(row.get("tmdb_id")),
-        imdb_id or _str_id(row.get("imdb_id")),
-        tvdb_id,
-        None,
-    )
+        tvdb_id = kodi_ids[3]
+    season: Optional[int] = None
+    if media_type.name == "season" and item.get("season") is not None:
+        season = int(item["season"])
+    return PickIds(_str_id(tmdb_id), _str_id(imdb_id), _str_id(tvdb_id), season)
 
 
 def _tmdb_fetch(
@@ -150,24 +141,12 @@ def _tmdb_fetch(
 def _fanart_fetch(
     media_type: MediaType, ids: PickIds, client_key: str,
 ) -> Optional[Callable[[], Any]]:
-    """The fanart.tv request, or None when there is no id to ask with."""
-    if media_type.name == "set":
-        collection_id = ids.tmdb
-        if not collection_id:
-            return None
-        return lambda: fanart.fetch_movie_art(
-            collection_id, None, FANART_API_KEY, client_key)
-    if media_type.name == "movie":
-        tmdb_id, imdb_id = ids.tmdb, ids.imdb
-        if not (tmdb_id or imdb_id):
-            return None
-        return lambda: fanart.fetch_movie_art(tmdb_id, imdb_id, FANART_API_KEY, client_key)
+    """The fanart.tv request the scan would make, or None when there is no
+    id to ask with (nor a season number to read the show's answer by)."""
     if media_type.name == "season" and ids.season is None:
         return None
-    if media_type.name in ("tvshow", "season") and ids.tvdb:
-        tvdb_id = ids.tvdb
-        return lambda: fanart.fetch_show_art(tvdb_id, FANART_API_KEY, client_key)
-    return None
+    request = fanart_request(media_type.name, ids.tmdb, ids.imdb, ids.tvdb, client_key)
+    return request[1] if request is not None else None
 
 
 def can_ask(media_type: MediaType, ids: PickIds, field: str) -> bool:

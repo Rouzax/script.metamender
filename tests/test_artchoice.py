@@ -11,6 +11,7 @@ from resources.lib.data.media_types import MOVIE, SEASON, SET, TVSHOW
 from resources.lib.data.nfo import NFO, NO_NFO, UNREACHABLE
 from resources.lib.data.tracker import REASON_LOCKED, TrackerDB
 from resources.lib.engine.art import Poster
+from resources.lib.engine import scan
 from resources.lib.engine.protect import fingerprint
 from resources.lib.service import artchoice, details
 from resources.lib.service.artfetch import SITE_NONE, SITE_OK, Candidates, SiteAnswer
@@ -554,7 +555,7 @@ def picker(db, db_path, monkeypatch):
     # Details' heading names a season, as the picker's heading does.
     monkeypatch.setattr(artchoice.details, "lang", lambda i: _PICK_STRINGS.get(i, "#%d" % i))
     monkeypatch.setattr(artchoice, "language_name", lambda code: {"nl": "Dutch"}.get(code, ""))
-    monkeypatch.setattr(artchoice, "nfo_state", lambda kind, path: state["nfo"])
+    monkeypatch.setattr(scan, "nfo_state", lambda kind, path: state["nfo"])
     monkeypatch.setattr(artchoice.kodi, "get_item_by_id",
                         lambda mt, kodi_id, art=False: dict(state["item"]))
     monkeypatch.setattr(artchoice.kodi, "update_item", update)
@@ -782,7 +783,7 @@ def test_a_season_is_read_through_its_show(picker, db, monkeypatch):
                         asked.setdefault("seasons", tvshowid) and [
                             {"season": 1, "show_seasons": [1, 2]},
                             {"season": 2, "show_seasons": [1, 2, 3]}])
-    monkeypatch.setattr(artchoice, "nfo_state",
+    monkeypatch.setattr(scan, "nfo_state",
                         lambda kind, path: asked.setdefault("nfo", (kind, path)) and NO_NFO)
     monkeypatch.setattr(artchoice, "season_tie_break_for", lambda answer, season, seasons:
                         asked.setdefault("tie", (answer, season, seasons)) and (lambda p: 0))
@@ -820,7 +821,7 @@ def test_a_set_is_read_through_its_planning(picker, monkeypatch):
 
     asked = []
     monkeypatch.setattr(artchoice.details, "_enrich_set", enrich)
-    monkeypatch.setattr(artchoice, "set_nfo_state", lambda files: asked.append(files) or NO_NFO)
+    monkeypatch.setattr(scan, "set_nfo_state", lambda files: asked.append(files) or NO_NFO)
     picker["item"] = {"setid": 3, "title": "Heat Collection", "poster": NOW}
     picker["row"] = None
     assert _choose(SET, 3) == artchoice.CANCELLED
@@ -888,7 +889,7 @@ def test_a_gone_set_is_refused_at_open(picker, monkeypatch):
 
 def test_the_dialog_is_up_while_the_share_is_read(picker, monkeypatch):
     seen = []
-    monkeypatch.setattr(artchoice, "nfo_state", lambda kind, path: seen.append(
+    monkeypatch.setattr(scan, "nfo_state", lambda kind, path: seen.append(
         picker["dialog"].create.called and not picker["dialog"].close.called) or NO_NFO)
     _choose()
     assert seen == [True]
@@ -900,7 +901,7 @@ def test_cancel_while_the_share_is_read_opens_no_window(picker, monkeypatch):
         picker["dialog"].iscanceled.return_value = True
         return NO_NFO
 
-    monkeypatch.setattr(artchoice, "nfo_state", slow_share)
+    monkeypatch.setattr(scan, "nfo_state", slow_share)
     assert _choose() == artchoice.CANCELLED
     assert picker["fetches"] == [] and picker["windows"] == []
     picker["dialog"].close.assert_called_once()

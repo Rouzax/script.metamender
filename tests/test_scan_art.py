@@ -2142,3 +2142,40 @@ def test_scan_after_a_pick_on_an_untracked_item(
     assert _count(fs_map, "plot") == 1
     assert row["kodi_id"] == item["movieid"]
     assert row["last_seen"] is not None
+
+
+# --- Helpers the Choose image picker shares with the scan ---------------------
+
+def test_a_folder_without_a_language_fills_text_and_text_art_only():
+    from resources.lib.engine.art import TEXT_ART_FIELDS
+    from resources.lib.engine.scan import folder_language_rules
+    from resources.lib.engine.scanctx import LANGUAGE_FIELDS
+
+    assert folder_language_rules("nl-NL", "en-US") == ("nl-NL", frozenset())
+    language, fill_only = folder_language_rules("", "en-US")
+    assert language == "en-US"
+    assert fill_only == LANGUAGE_FIELDS | TEXT_ART_FIELDS
+    assert "keyart" not in fill_only and "poster" in fill_only
+
+
+def test_item_nfo_state_reads_a_seasons_show_and_a_sets_members():
+    from resources.lib.data.media_types import SET
+    from resources.lib.engine import scan
+
+    asked = []
+    with patch.object(scan, "nfo_state", lambda kind, path: asked.append((kind, path)) or NFO), \
+            patch.object(scan, "set_nfo_state", lambda files: asked.append(files) or NFO):
+        assert scan.item_nfo_state(MOVIE, {"file": "/m/Heat.mkv"}) == NFO
+        assert scan.item_nfo_state(SEASON, {"file": "/tv/Show/"}) == NFO
+        assert scan.item_nfo_state(EPISODE, {"file": "/tv/Show/e1.mkv"}) == NFO
+        assert scan.item_nfo_state(SET, {"member_files": ["/m/a.mkv", "/m/b.mkv"]}) == NFO
+    assert asked == [("movie", "/m/Heat.mkv"), ("tvshow", "/tv/Show/"),
+                     ("episode", "/tv/Show/e1.mkv"), ("/m/a.mkv", "/m/b.mkv")]
+
+
+def test_known_ids_take_kodis_typed_ids_then_the_tracker_rows():
+    from resources.lib.engine.ids import known_ids
+
+    stored = {"tmdb_id": "999", "imdb_id": "tt1", "tvdb_id": "81189"}
+    assert known_ids(("603", None, None, "121361"), stored) == ("603", "tt1", "81189")
+    assert known_ids((None, None, None, None), {}) == (None, None, None)

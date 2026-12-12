@@ -46,11 +46,10 @@ from resources.lib.data import kodi
 from resources.lib.data.libraries import ART_SOURCE_FANART
 from resources.lib.data.localart import MISSING, local_art_state
 from resources.lib.data.media_types import SEASON, SET, MediaType
-from resources.lib.data.nfo import NFO, UNREACHABLE, nfo_state
+from resources.lib.data.nfo import NFO, UNREACHABLE
 from resources.lib.data.tracker import REASON_LOCKED, SlotState, TrackerDB
 from resources.lib.engine.art import (
     LOCAL,
-    TEXT_ART_FIELDS,
     USER_SOURCE_SUFFIX,
     WEB_FANART,
     WEB_TMDB,
@@ -70,10 +69,11 @@ from resources.lib.engine.scan import (
     _image_languages,
     _item_title,
     candidate_fields,
+    folder_language_rules,
     item_kodi_ids,
+    item_nfo_state,
 )
-from resources.lib.engine.scanctx import LANGUAGE_FIELDS, kodi_form
-from resources.lib.engine.sets import set_nfo_state
+from resources.lib.engine.scanctx import kodi_form
 from resources.lib.providers.languages import tmdb_language
 from resources.lib.service import details
 from resources.lib.service.artfetch import (
@@ -333,15 +333,6 @@ def _show_seasons(item: dict[str, Any]) -> list[int]:
     return []
 
 
-def _nfo_state(media_type: MediaType, item: dict[str, Any]) -> str:
-    """The item's NFO state as the scan reads it: a season's is its show's,
-    a set's its member movies'."""
-    if media_type is SET:
-        return set_nfo_state(tuple(item.get("member_files") or ()))
-    kind = "tvshow" if media_type is SEASON else media_type.name
-    return nfo_state(kind, str(item.get("file") or ""))
-
-
 def _gather(media_type: MediaType, kodi_id: int, field: str) -> Union[_Slot, _Refusal]:
     """Read the slot the way the scan reads it, writing nothing; a refusal
     when the item is gone or has no tracker key to lock the slot under."""
@@ -391,8 +382,7 @@ def _gather(media_type: MediaType, kodi_id: int, field: str) -> Union[_Slot, _Re
         art_source = "fanart" if lib.art_source == ART_SOURCE_FANART else "tmdb"
         unmanaged = (unmanaged or not (lib.included and included_here)
                      or field not in candidate_fields(media_type, lib.fields()))
-    language = folder_language or str(settings["ui_language"])
-    fill_only = frozenset() if folder_language else LANGUAGE_FIELDS.union(TEXT_ART_FIELDS)
+    language, fill_only = folder_language_rules(folder_language, str(settings["ui_language"]))
 
     raw = str(item.get(field) or "")
     current = kodi_form(raw)
@@ -402,7 +392,7 @@ def _gather(media_type: MediaType, kodi_id: int, field: str) -> Union[_Slot, _Re
         media_path = "" if media_type is SET else file_path
         if local_art_state(path, media_path) == MISSING:
             missing.add(field)
-    state = _nfo_state(media_type, item)
+    state = item_nfo_state(media_type, item)
     protected = field in fill_only or state == NFO
     verdict = slot_verdict(field, current, first_fp, written_fp_for(keep_entry, fs),
                            field in missing, protected)

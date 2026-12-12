@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
+from resources.lib.constants import FANART_API_KEY
 from resources.lib.data.media_types import MOVIE, SEASON, SET, TVSHOW
 from resources.lib.engine.art import Poster
 from resources.lib.engine.scan import _image_languages
@@ -28,7 +29,7 @@ from resources.lib.service.artfetch import (
 from resources.lib.utils import ApiKeyError, FanartAuthError, TransientProviderError
 
 _TMDB = "resources.lib.service.artfetch.tmdb"
-_FANART = "resources.lib.service.artfetch.fanart"
+_FANART = "resources.lib.engine.artsources.fanart"
 _LANGS = ("nl", "en")
 
 _TMDB_POSTER = Poster("https://image.tmdb.org/t/p/original/a.jpg", "tmdb", "nl", (6.0, 20))
@@ -320,8 +321,56 @@ def test_pick_ids_takes_a_shows_untyped_id_as_tvdb() -> None:
 def test_pick_ids_season_and_set() -> None:
     season = {"show_tmdb_id": "1399", "show_tvdb_id": None, "season": 2}
     assert pick_ids(SEASON, season, None) == PickIds("1399", None, None, 2)
+    assert pick_ids(SEASON, season, {"tvdb_id": "81189"}) == PickIds("1399", None, "81189", 2)
     assert pick_ids(SET, {"collection_id": "2344"}, None) == PickIds("2344", None, None, None)
     assert pick_ids(SET, {"collection_id": None}, None) == PickIds(None, None, None, None)
+    assert pick_ids(SET, {"collection_id": None}, {"tmdb_id": 2344}) == PickIds(
+        "2344", None, None, None)
+
+
+@pytest.mark.parametrize("media_type, item, row", [
+    (MOVIE, {"uniqueid": {"tmdb": "603", "unknown": "x"}}, {"imdb_id": "tt0133093"}),
+    (TVSHOW, {"uniqueid": {"tmdb": "1399"}}, {"tvdb_id": "81189", "imdb_id": "tt0944947"}),
+    (SEASON, {"show_tmdb_id": "1399", "show_tvdb_id": "81189", "season": 1}, None),
+    (SET, {"collection_id": "2344"}, {"tmdb_id": "9"}),
+])
+def test_pick_ids_are_the_ids_the_scan_starts_from(media_type, item, row) -> None:
+    from resources.lib.engine.ids import known_ids
+    from resources.lib.engine.scan import item_kodi_ids
+    expected = known_ids(item_kodi_ids(item, media_type), row or {})
+    assert pick_ids(media_type, item, row)[:3] == expected
+
+
+@pytest.mark.parametrize("media_type, ids, key", [
+    ("set", ("2344", None, None), ("collection", "2344")),
+    ("movie", (None, "tt0133093", None), ("movie", "tt0133093")),
+    ("movie", ("603", "tt0133093", None), ("movie", "603")),
+    ("tvshow", ("1399", None, "81189"), ("tv", "81189")),
+    ("season", ("1399", None, "81189"), ("tv", "81189")),
+    ("set", (None, None, None), None),
+    ("movie", (None, None, None), None),
+    ("tvshow", ("1399", "tt0944947", None), None),
+    ("episode", ("1", None, "81189"), None),
+])
+def test_fanart_request_is_shared_with_the_scan(media_type, ids, key) -> None:
+    """The picker asks fanart.tv the way the scan does
+    (artsources._fanart_images), through one helper."""
+    from resources.lib.engine.artsources import fanart_request
+    with patch(_FANART) as fanart:
+        request = fanart_request(media_type, *ids, client_key="c")
+        if key is None:
+            assert request is None
+            return
+        assert request is not None and request[0] == key
+        request[1]()
+    called = fanart.method_calls[0]
+    tmdb_id, imdb_id, tvdb_id = ids
+    if key[0] == "tv":
+        assert called == ("fetch_show_art", (tvdb_id, FANART_API_KEY, "c"), {})
+    elif key[0] == "collection":
+        assert called == ("fetch_movie_art", (tmdb_id, None, FANART_API_KEY, "c"), {})
+    else:
+        assert called == ("fetch_movie_art", (tmdb_id, imdb_id, FANART_API_KEY, "c"), {})
 
 
 @pytest.mark.parametrize("media_type, ids, field, expected", [
