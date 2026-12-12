@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, cast
 
+import xbmc
 import xbmcgui
 
 from resources.lib.ui.details_model import (
@@ -190,6 +191,11 @@ def focus_after_action(key: str, action: str, row: DetailRow | None) -> int:
     return UPDATE_NOW
 
 
+def focus_builtin(control_id: int) -> str:
+    """The builtin that moves the focus to ``control_id``."""
+    return "SetFocus({})".format(control_id)
+
+
 def header_properties(heading: str, sub: str) -> dict[str, str]:
     """The window properties that do not follow the focused row."""
     props = {
@@ -294,7 +300,10 @@ class DetailsWindow(xbmcgui.WindowXMLDialog):
             row = self._selected()
             action = press_row_action(self.session, row, controlId)
             if row is not None and action is not None and self._reload():
-                self.setFocusId(focus_after_action(row.key, action, self._selected()))
+                # Kodi will not focus a button this callback just made visible
+                # (setFocusId); the queued builtin runs once the GUI has caught up.
+                xbmc.executebuiltin(focus_builtin(
+                    focus_after_action(row.key, action, self._selected())))
 
 
 def show_details_window(session: SessionLike, view: ViewLike) -> None:

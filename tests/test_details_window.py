@@ -18,6 +18,7 @@ from resources.lib.ui.details_window import (
     entry_properties,
     first_field_position,
     focus_after_action,
+    focus_builtin,
     header_properties,
     list_entries,
     press_row_action,
@@ -188,6 +189,11 @@ def test_focus_goes_to_update_now_when_the_action_is_gone():
     # Restore after a pick leaves only Choose image: Restore is gone.
     assert focus_after_action("poster", "restore", _UNPICKED) == UPDATE_NOW
     assert focus_after_action("poster", "unlock", _UNPICKED) == UPDATE_NOW
+
+
+def test_focus_is_moved_by_a_queued_builtin():
+    assert focus_builtin(ROW_ACTION_3) == "SetFocus(35)"
+    assert focus_builtin(UPDATE_NOW) == "SetFocus(32)"
 
 
 def test_focus_goes_to_update_now_when_the_row_is_not_the_pressed_one():
