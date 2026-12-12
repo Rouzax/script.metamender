@@ -12,6 +12,7 @@ special://temp (or a minute passes), then closes.
 """
 from __future__ import annotations
 
+import dataclasses
 import functools
 import json
 import os
@@ -25,6 +26,8 @@ import xbmcgui
 import xbmcvfs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Drawings shown as art, so no scene fetches an image (demo_art.py).
+MEDIA = os.path.join(HERE, "media")
 TARGET = xbmcaddon.Addon("script.metamender")
 sys.path.insert(0, TARGET.getAddonInfo("path"))
 sys.path.insert(0, HERE)
@@ -42,6 +45,7 @@ from resources.lib.service.refresh import RefreshProgress
 from resources.lib.ui import theme
 from resources.lib.ui import details_window as dw
 from resources.lib.ui import setup_window as sw
+from resources.lib.ui.artpicker_window import show_picker_window
 from resources.lib.ui.attention_window import show_attention_window
 from resources.lib.ui.details_model import build_rows, header_line
 from resources.lib.ui.help_window import show_help
@@ -127,6 +131,7 @@ def setup(scene: dict) -> None:
     window.scroll_end = scene.get("scroll") == "end"
     window.question = bool(scene.get("question"))
     window.pick = bool(scene.get("pick"))
+    theme.publish_theme()
     _watch(functools.partial(_close_setup, window))
     window.doModal()
     del window
@@ -166,6 +171,11 @@ def details(scene: dict) -> None:
     media_type, item, item_row, fs_map, keep, language = demo.PRESETS[scene["preset"]]()
     rows = build_rows(media_type, item, item_row, fs_map, keep, demo.TODAY,
                       language=language)
+    if scene.get("preview"):
+        # The demo art's URL leads nowhere; the preview shows a drawing.
+        preview = os.path.join(MEDIA, scene["preview"])
+        rows = [dataclasses.replace(row, image=preview) if row.key == scene["focus"] else row
+                for row in rows]
     view = DetailsView(_heading(media_type, item),
                        header_line(item_row, fs_map, language), rows)
     window = _FocusedDetails(dw._XML, TARGET.getAddonInfo("path"), "Default", "1080i")
@@ -180,9 +190,18 @@ def details(scene: dict) -> None:
         props.update(dw.details_properties([first], 0))
     for key, value in props.items():
         window.setProperty(key, value)
+    # The skin reads its colours from the Home window, which the window's
+    # own show function fills; this helper opens the window itself.
+    theme.publish_theme()
     _watch(window.close)
     window.doModal()
     del window
+
+
+def artpicker(scene: dict) -> None:
+    # Closing the picker chooses nothing, and the helper writes nothing.
+    _watch(_close_dialogs)
+    show_picker_window(demo.picker_view(scene, MEDIA, lang))
 
 
 def attention_window(scene: dict) -> None:
@@ -224,7 +243,7 @@ def help_window(scene: dict) -> None:
 
 
 KINDS = {"help": help_window, "setup": setup, "details": details, "attention": attention_window,
-         "progress": progress, "corner-bar": corner_bar}
+         "progress": progress, "corner-bar": corner_bar, "artpicker": artpicker}
 
 
 def main() -> None:

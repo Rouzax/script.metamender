@@ -36,6 +36,8 @@ _USE_LABEL = 32793
 _CLOSE_LABEL = 32589
 _NOW_LABEL = 32815
 _PICK_LABEL = 32796
+# "{} · {}", joining the two markers on one line.
+_SEPARATED = 32624
 
 
 @dataclass
@@ -71,11 +73,15 @@ def first_row_position(entries: list[PickerEntry]) -> int:
 def entry_properties(entry: PickerEntry) -> dict[str, str]:
     """The list item's properties, which the row layout and the preview
     pane read from the selected item. The markers hold their own label, so
-    an empty one hides its badge."""
+    an empty one hides its badge; ``MM.Markers`` is both on one line, for
+    the places that have room for only one."""
     row = entry.row
     if row is None:
         return {"heading": "1", "MM.Preview": "", "MM.Lang": "", "MM.Source": "",
-                "MM.Score": "", "MM.Size": "", "MM.Now": "", "MM.Pick": ""}
+                "MM.Score": "", "MM.Size": "", "MM.Now": "", "MM.Pick": "",
+                "MM.Markers": ""}
+    now = lang(_NOW_LABEL) if row.now else ""
+    pick = lang(_PICK_LABEL) if row.pick else ""
     return {
         "heading": "",
         "MM.Preview": row.url,
@@ -83,8 +89,9 @@ def entry_properties(entry: PickerEntry) -> dict[str, str]:
         "MM.Source": SITE_NAMES.get(row.provider, row.provider),
         "MM.Score": row.score,
         "MM.Size": row.size,
-        "MM.Now": lang(_NOW_LABEL) if row.now else "",
-        "MM.Pick": lang(_PICK_LABEL) if row.pick else "",
+        "MM.Now": now,
+        "MM.Pick": pick,
+        "MM.Markers": lang(_SEPARATED).format(now, pick) if now and pick else now or pick,
     }
 
 

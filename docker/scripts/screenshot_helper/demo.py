@@ -8,14 +8,16 @@ details model, so the wording is exactly what a user sees.
 from __future__ import annotations
 
 import json
-from typing import Any
-
+import os
 from dataclasses import replace
+from typing import Any, Callable
 
 from resources.lib.data.libraries import TITLE_ORIGINAL, Library, LibraryConfig, new_library
 from resources.lib.data.media_types import EPISODE, MOVIE, SET, MediaType
 from resources.lib.data.sources import CONTENT_MOVIES, CONTENT_TVSHOWS, CONTENT_UNKNOWN
 from resources.lib.engine.protect import fingerprint
+from resources.lib.ui.artpicker_model import PickerGroup, PickerRow, PickerView
+from resources.lib.ui.field_labels import FIELD_LABELS
 from resources.lib.ui.setup_model import SetupState, initial_state
 
 # The scenes are dated, so a re-take gives the same "next check" dates.
@@ -206,7 +208,76 @@ def movie_set() -> tuple[MediaType, dict[str, Any], dict[str, Any], dict[str, An
     return SET, item, item_row, fs_map, keep, "Dutch"
 
 
-PRESETS = {"episode": episode, "episode-locked": episode_locked, "episode-dutch": episode_dutch, "episode-not-matched": episode_not_matched, "movie": movie, "movie_set": movie_set}
+# The Dutch poster the user chose in the picker over the scraper's English one.
+SET_CHOSEN_POSTER = "https://image.tmdb.org/t/p/original/demoSetPosterNl.jpg"
+
+
+def movie_set_chosen() -> tuple[MediaType, dict[str, Any], dict[str, Any], dict[str, Any],
+                                dict[str, Any], str]:
+    """The movie set after Choose image: the poster the user picked is
+    written and locked, and the scraper's poster is kept to restore."""
+    media_type, item, item_row, fs_map, keep, language = movie_set()
+    item["poster"] = SET_CHOSEN_POSTER
+    fs_map["poster"] = _fs("locked", source="tmdb:user", next_retry="2026-11-26",
+                           written=fingerprint(SET_CHOSEN_POSTER))
+    keep["poster"] = {"original": SET_POSTER, "has_original": True, "locked": True,
+                      "written_fp": fingerprint(SET_CHOSEN_POSTER)}
+    return media_type, item, item_row, fs_map, keep, language
+
+
+PRESETS = {"episode": episode, "episode-locked": episode_locked, "episode-dutch": episode_dutch,
+           "episode-not-matched": episode_not_matched, "movie": movie, "movie_set": movie_set,
+           "movie_set-chosen": movie_set_chosen}
+
+# The picker's string ids, as artpicker_model uses them.
+_SEPARATED, _IMAGES_FROM, _VOTES, _LIKES, _WITHOUT_TEXT = 32624, 32814, 32573, 32816, 32794
+
+# Each picker scene's groups in the order the scan tries them for the set's
+# Dutch library: (language code, group label or None for "without text",
+# [(drawing, site, score), ...]); a TMDB score is (rating, votes), a
+# fanart.tv one its likes. The poster tries Dutch first and fanart without
+# text; English comes last in both.
+_POSTER_GROUPS = [
+    ("nl", "Dutch", [("poster-nl-1", "tmdb", (5.6, 12)), ("poster-nl-2", "fanart", (3,))]),
+    (None, None, [("poster-none-1", "tmdb", (5.4, 8)), ("poster-none-2", "fanart", (2,))]),
+    ("en", "English", [("poster-en-1", "tmdb", (5.8, 41))]),
+]
+_FANART_GROUPS = [
+    (None, None, [("fanart-none-1", "tmdb", (5.5, 9)), ("fanart-none-2", "fanart", (4,))]),
+    ("nl", "Dutch", [("fanart-nl-1", "fanart", (2,))]),
+    ("en", "English", [("fanart-en-1", "tmdb", (5.2, 6))]),
+]
+# Kodi holds the scraper's image; the scan would pick the first of its first step.
+_NOW = {"poster-en-1", "fanart-none-2"}
+_PICK = {"poster-nl-1", "fanart-none-1"}
+
+
+def picker_view(scene: dict[str, Any], media: str, lang: Callable[[int], str]) -> PickerView:
+    """The picker for the chosen-poster set's poster, or its fanart for a
+    "wide" scene, listing the drawings in ``media`` (a folder) so nothing
+    is fetched. The wording comes from the add-on's strings."""
+    wide = bool(scene.get("wide"))
+    field = "fanart" if wide else "poster"
+    groups = []
+    for code, label, images in (_FANART_GROUPS if wide else _POSTER_GROUPS):
+        label = label or lang(_WITHOUT_TEXT)
+        rows = []
+        for name, site, score in images:
+            path = os.path.join(media, name + ".jpg")
+            rows.append(PickerRow(
+                url=path, tile=path, provider=site, lang=code, lang_label=label,
+                score=(lang(_VOTES).format("{:.1f}".format(score[0]), score[1])
+                       if site == "tmdb" else lang(_LIKES).format(score[0])),
+                size="" if site == "tmdb" else "HD",
+                now=name in _NOW, pick=name in _PICK,
+            ))
+        groups.append(PickerGroup(code, label, rows))
+    count = sum(len(group.rows) for group in groups)
+    return PickerView(
+        heading=lang(_SEPARATED).format(lang(FIELD_LABELS[field]), SET_TITLE),
+        sub=lang(_IMAGES_FROM).format(count, "TMDB, fanart.tv"),
+        notes=[], groups=groups, wide=wide,
+    )
 
 
 # Shaped like a TMDB key, but not one.

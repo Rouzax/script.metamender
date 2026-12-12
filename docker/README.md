@@ -128,7 +128,10 @@ through the add-on's own code with invented demo data, so a shot shows the
 real window and nothing of a real library (except the context menu scene,
 which needs a show from the test library). The scenes are listed in
 `scripts/screenshot_helper/scenes.json`; `tests/test_screenshot_scenes.py`
-fails when a window has no scene or a scene has no image.
+fails when a window has no scene or a scene has no image. Art the scenes
+show (the Choose image window, an art row's preview) is invented drawings
+in `scripts/screenshot_helper/media/`, so no image is fetched; redraw them
+with `python3 docker/scripts/demo_art.py`.
 
 ```bash
 python3 docker/scripts/screenshots.py                    # every scene, staged in build/screenshots/

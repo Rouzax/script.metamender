@@ -378,7 +378,8 @@ A title that is already old gets one check. For a season, its age is that of its
   art that is empty, a frame grab, a broken link or a local file that no
   longer exists. A season
   follows its show's NFO file.
-- **A field you locked** in the Details window.
+- **A field you locked** in the Details window, including art you picked
+  with [Choose image](details.md#choose-image).
 - **In a folder without a language** (only possible by editing MetaMender's
   `sources.json` file), posters, fanart and the other art types are only
   filled when empty or broken. Key art, which has no text, is refreshed as

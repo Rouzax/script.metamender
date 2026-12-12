@@ -93,6 +93,17 @@ def test_markers_only_on_their_rows():
     assert nows == ["", "", "", "", "Now"]
 
 
+def test_markers_share_one_line_without_a_dangling_separator():
+    """The list rows and the wide preview show both markers on one line:
+    a lone marker has no separator before it."""
+    both = picker_entries(PickerView("h", "s", [], [PickerGroup(None, "Without text", [
+        _row(now=True, pick=True), _row(FANART_URL, "fanart", pick=True),
+        _row(TMDB_URL.replace("a.jpg", "c.jpg"), now=True), _row(FANART_URL, "fanart"),
+    ])], False))
+    assert [entry_properties(e)["MM.Markers"] for e in both] == [
+        "", "Now · MetaMender's pick", "MetaMender's pick", "Now", ""]
+
+
 def test_window_properties():
     props = window_properties(_view())
     assert props["MM.Heading"] == "Poster · Toy Story Collectie"

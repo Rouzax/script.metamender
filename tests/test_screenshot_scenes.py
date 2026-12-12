@@ -21,7 +21,8 @@ SCENES = json.loads((HELPER / "scenes.json").read_text(encoding="utf-8"))
 SHOTS = ROOT / "docs" / "screenshots"
 
 GROUPS = {"setup", "update-now", "attention", "details", "library", "help"}
-KINDS = {"help", "setup", "details", "attention", "progress", "corner-bar", "context"}
+KINDS = {"help", "setup", "details", "attention", "progress", "corner-bar", "context",
+         "artpicker"}
 
 
 def test_every_window_has_a_scene():
@@ -138,6 +139,53 @@ def test_details_scenes_focus_rows_their_demo_item_has(demo):
         assert focused, name
         if scene.get("button"):
             assert focused[0].actions, f"{name}: the focused row has no button"
+
+
+def test_a_scene_shows_an_art_row_with_every_action_and_its_preview(demo):
+    """docs/details.md shows the buttons of an art row the user chose an
+    image for: Restore original, Unlock and Choose image. Its preview is a
+    drawing shipped with the helper, so the shot fetches nothing."""
+    from resources.lib.ui.details_model import (
+        ACTION_CHOOSE, ACTION_RESTORE, ACTION_UNLOCK, build_rows,
+    )
+    shown = []
+    for name, scene in SCENES.items():
+        if scene["kind"] != "details" or not scene.get("preview"):
+            continue
+        assert (HELPER / "media" / scene["preview"]).is_file(), name
+        media_type, item, item_row, fs_map, keep, language = demo.PRESETS[scene["preset"]]()
+        rows = build_rows(media_type, item, item_row, fs_map, keep, demo.TODAY,
+                          language=language)
+        row = next(r for r in rows if r.key == scene["focus"])
+        assert row.image, name
+        shown.append((row.locked, row.actions))
+    assert (True, (ACTION_RESTORE, ACTION_UNLOCK, ACTION_CHOOSE)) in shown
+
+
+def _strings():
+    po = (ROOT / "resources/language/resource.language.en_gb/strings.po").read_text()
+    strings = {int(k): v for k, v in re.findall(r'msgctxt "#(\d+)"\nmsgid "(.*)"', po)}
+    return lambda i: strings.get(i, "")
+
+
+def test_picker_scenes_show_groups_and_both_markers(demo):
+    """The picker scenes list three language groups, one image Kodi holds
+    now and a different one the scan would pick, with no notes; every
+    image is a drawing shipped with the helper."""
+    scenes = {name: scene for name, scene in SCENES.items() if scene["kind"] == "artpicker"}
+    assert scenes
+    for name, scene in scenes.items():
+        assert scene["window"] == "script-metamender-artpicker.xml", name
+        view = demo.picker_view(scene, str(HELPER / "media"), _strings())
+        assert len(view.groups) == 3, name
+        rows = [row for group in view.groups for row in group.rows]
+        assert [row for row in rows if row.now] and [row for row in rows if row.pick], name
+        assert sum(row.now for row in rows) == sum(row.pick for row in rows) == 1, name
+        assert not any(row.now and row.pick for row in rows), name
+        assert view.notes == [], name
+        assert view.wide == bool(scene.get("wide")), name
+        assert all(Path(path).is_file() for row in rows for path in (row.url, row.tile)), name
+        assert all("{" not in text for text in (view.heading, view.sub)), name
 
 
 def test_movie_set_demo_preset_builds_title_row(demo):

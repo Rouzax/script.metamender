@@ -130,7 +130,7 @@
                             <aligny>center</aligny>
                             <font>font10</font>
                             <textcolor>$INFO[Window(Home).Property(MetaMender.Accent)]</textcolor>
-                            <label>$INFO[ListItem.Property(MM.Now)]$INFO[ListItem.Property(MM.Pick),   ]</label>
+                            <label>$INFO[ListItem.Property(MM.Markers)]</label>
                         </control>
                     </control>
                 </itemlayout>
@@ -199,7 +199,7 @@
                             <font>font10</font>
                             <textcolor>$INFO[Window(Home).Property(MetaMender.Accent)]</textcolor>
                             <visible>!Control.HasFocus(50)</visible>
-                            <label>$INFO[ListItem.Property(MM.Now)]$INFO[ListItem.Property(MM.Pick),   ]</label>
+                            <label>$INFO[ListItem.Property(MM.Markers)]</label>
                         </control>
                         <control type="label">
                             <left>140</left><top>46</top><width>400</width><height>32</height>
@@ -207,7 +207,7 @@
                             <font>font10</font>
                             <textcolor>$INFO[Window(Home).Property(MetaMender.ButtonTextFocused)]</textcolor>
                             <visible>Control.HasFocus(50)</visible>
-                            <label>$INFO[ListItem.Property(MM.Now)]$INFO[ListItem.Property(MM.Pick),   ]</label>
+                            <label>$INFO[ListItem.Property(MM.Markers)]</label>
                         </control>
                     </control>
                 </focusedlayout>
@@ -229,47 +229,67 @@
                         <aspectratio align="center" aligny="center">keep</aspectratio>
                         <texture background="true">$INFO[Container(50).ListItem.Property(MM.Preview)]</texture>
                     </control>
-                    <control type="label">
-                        <left>390</left><top>24</top><width>400</width><height>44</height>
-                        <aligny>center</aligny>
-                        <font>font13</font>
-                        <textcolor>FFFFFFFF</textcolor>
-                        <label>[B]$INFO[Container(50).ListItem.Property(MM.Lang)][/B]</label>
-                    </control>
-                    <control type="label">
-                        <left>390</left><top>76</top><width>400</width><height>36</height>
-                        <aligny>center</aligny>
-                        <font>font12</font>
-                        <textcolor>FFCFD3DA</textcolor>
-                        <label>$INFO[Container(50).ListItem.Property(MM.Source)]</label>
-                    </control>
-                    <control type="label">
-                        <left>390</left><top>116</top><width>400</width><height>36</height>
-                        <aligny>center</aligny>
-                        <font>font12</font>
-                        <textcolor>FFCFD3DA</textcolor>
-                        <label>$INFO[Container(50).ListItem.Property(MM.Score)]</label>
-                    </control>
-                    <control type="label">
-                        <left>390</left><top>156</top><width>400</width><height>36</height>
-                        <aligny>center</aligny>
-                        <font>font12</font>
-                        <textcolor>FFCFD3DA</textcolor>
-                        <label>$INFO[Container(50).ListItem.Property(MM.Size)]</label>
-                    </control>
-                    <control type="label">
-                        <left>390</left><top>212</top><width>400</width><height>36</height>
-                        <aligny>center</aligny>
-                        <font>font12</font>
-                        <textcolor>$INFO[Window(Home).Property(MetaMender.Accent)]</textcolor>
-                        <label>[B]$INFO[Container(50).ListItem.Property(MM.Now)][/B]</label>
-                    </control>
-                    <control type="label">
-                        <left>390</left><top>252</top><width>400</width><height>36</height>
-                        <aligny>center</aligny>
-                        <font>font12</font>
-                        <textcolor>$INFO[Window(Home).Property(MetaMender.Accent)]</textcolor>
-                        <label>[B]$INFO[Container(50).ListItem.Property(MM.Pick)][/B]</label>
+                    <!-- A grouplist, so a detail the row lacks (a TMDB
+                         image has no size, most rows no marker) leaves no
+                         gap. -->
+                    <control type="grouplist">
+                        <left>390</left><top>24</top><width>400</width><height>496</height>
+                        <orientation>vertical</orientation>
+                        <itemgap>4</itemgap>
+                        <usecontrolcoords>true</usecontrolcoords>
+                        <control type="label">
+                            <width>400</width><height>44</height>
+                            <aligny>center</aligny>
+                            <font>font13</font>
+                            <textcolor>FFFFFFFF</textcolor>
+                            <label>[B]$INFO[Container(50).ListItem.Property(MM.Lang)][/B]</label>
+                        </control>
+                        <control type="label">
+                            <width>400</width><height>36</height>
+                            <visible>!String.IsEmpty(Container(50).ListItem.Property(MM.Source))</visible>
+                            <aligny>center</aligny>
+                            <font>font12</font>
+                            <textcolor>FFCFD3DA</textcolor>
+                            <label>$INFO[Container(50).ListItem.Property(MM.Source)]</label>
+                        </control>
+                        <control type="label">
+                            <width>400</width><height>36</height>
+                            <visible>!String.IsEmpty(Container(50).ListItem.Property(MM.Score))</visible>
+                            <aligny>center</aligny>
+                            <font>font12</font>
+                            <textcolor>FFCFD3DA</textcolor>
+                            <label>$INFO[Container(50).ListItem.Property(MM.Score)]</label>
+                        </control>
+                        <control type="label">
+                            <width>400</width><height>36</height>
+                            <visible>!String.IsEmpty(Container(50).ListItem.Property(MM.Size))</visible>
+                            <aligny>center</aligny>
+                            <font>font12</font>
+                            <textcolor>FFCFD3DA</textcolor>
+                            <label>$INFO[Container(50).ListItem.Property(MM.Size)]</label>
+                        </control>
+                        <!-- Space between the details and the markers. -->
+                        <control type="label">
+                            <width>400</width><height>12</height>
+                            <visible>!String.IsEmpty(Container(50).ListItem.Property(MM.Markers))</visible>
+                            <label></label>
+                        </control>
+                        <control type="label">
+                            <width>400</width><height>36</height>
+                            <visible>!String.IsEmpty(Container(50).ListItem.Property(MM.Now))</visible>
+                            <aligny>center</aligny>
+                            <font>font12</font>
+                            <textcolor>$INFO[Window(Home).Property(MetaMender.Accent)]</textcolor>
+                            <label>[B]$INFO[Container(50).ListItem.Property(MM.Now)][/B]</label>
+                        </control>
+                        <control type="label">
+                            <width>400</width><height>36</height>
+                            <visible>!String.IsEmpty(Container(50).ListItem.Property(MM.Pick))</visible>
+                            <aligny>center</aligny>
+                            <font>font12</font>
+                            <textcolor>$INFO[Window(Home).Property(MetaMender.Accent)]</textcolor>
+                            <label>[B]$INFO[Container(50).ListItem.Property(MM.Pick)][/B]</label>
+                        </control>
                     </control>
                 </control>
                 <!-- Wide art: the image across the top, the details under it. -->
@@ -292,7 +312,7 @@
                         <aligny>center</aligny>
                         <font>font12</font>
                         <textcolor>$INFO[Window(Home).Property(MetaMender.Accent)]</textcolor>
-                        <label>[B]$INFO[Container(50).ListItem.Property(MM.Now)]$INFO[Container(50).ListItem.Property(MM.Pick),   ][/B]</label>
+                        <label>[B]$INFO[Container(50).ListItem.Property(MM.Markers)][/B]</label>
                     </control>
                 </control>
             </control>
