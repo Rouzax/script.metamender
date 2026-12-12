@@ -167,6 +167,19 @@ def test_movie_art_drops_off_host_urls():
     assert [p.url for p in result["poster"]] == [_ON_HOST]
 
 
+def test_image_hosts_are_accepted_and_other_hosts_dropped():
+    """fanart.tv links some images on TMDB's host and some over plain http;
+    both are image hosts the picker can write. fanart.tv's own site is not."""
+    accepted = ("https://image.tmdb.org/t/p/original/a.jpg",
+                "http://assets.fanart.tv/fanart/movies/1/movieposter/b.jpg")
+    dropped: list[str] = []
+    for url in accepted:
+        poster = fanart._poster(_item(url), dropped=dropped)
+        assert poster is not None and poster.url == url
+    assert fanart._poster(_item("https://fanart.tv/movie/1-heat.jpg"), dropped=dropped) is None
+    assert dropped == ["https://fanart.tv/movie/1-heat.jpg"]
+
+
 def test_season_poster_drops_off_host_urls():
     body = {"seasonposter": [_item(_ON_HOST, season="1")]
             + [_item(u, season="1") for u in _OFF_HOST_URLS]}
