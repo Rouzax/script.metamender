@@ -117,7 +117,7 @@ fanart.tv have for the item. It is on every art row (**Poster**,
 movie set; an **Episode thumb** has none, since the sites have at most one
 still per episode. Select the row and move right to the buttons.
 
-![An art row with Choose image](screenshots/details/details-art-row.png)
+![A fanart you chose earlier, with Restore original, the unlock button and Choose image](screenshots/details/details-art-row.png)
 
 Pressing it shows "Looking up images..." while MetaMender asks both sites;
 Back stops the lookup. While a scan is running it says "A scan is already
@@ -129,8 +129,9 @@ The window lists the images on the left, grouped by language in the order
 MetaMender tries them for the item's library: for a poster, the library's
 (or folder's) language first, then its fallback language, then images
 without text; for fanart, images without text come first. **English** is
-always the last group, even where MetaMender itself uses English only to
-fill empty art. Key art never has text, so it has only the group without
+listed too, even where MetaMender itself uses English only to fill empty
+art: as the last group, or in its own place when English is the library's,
+the folder's or the fallback language. Key art never has text, so it has only the group without
 text. Each row names the site and its score: TMDB's rating and number of
 votes, or the number of likes on fanart.tv. The right side shows the
 selected image large, with its language and, for fanart.tv, whether it is
@@ -145,7 +146,9 @@ Two markers help you choose:
   outside MetaMender, it is a local file or from another website, MetaMender
   only fills it when it is empty, MetaMender does not manage this image
   (for example because its tick is off for the library), or the media folder
-  could not be read.
+  could not be read. There is no pick either when TMDB or fanart.tv could
+  not be reached: the list is then incomplete, and the line says which site
+  is missing.
 
 For wide art (fanart, landscape, banners and clear logos), the image fills the
 top of the right side, with its details under it:
@@ -174,18 +177,22 @@ Instead of the window, a notification says:
 |---|---|
 | The images could not be fetched. Try again later. | TMDB or fanart.tv could not be reached, and the other had no images. |
 | No images were found for this item. | The sites answered, but have no image of this type for the item. |
-| TMDB rejected the API key. Check the TMDB API key setting. | Check the key on the General tab of the settings. |
+| TMDB rejected the API key. Check the TMDB API key setting. | Check the key under [TMDB](settings.md#tmdb) on the **Providers** tab of the settings. |
 | This item has no TMDB or fanart.tv id to look images up with. | MetaMender knows none of the ids the sites are asked with: TMDB's id, for a show or season TheTVDB's, for a movie set its TMDB collection. Scans look ids up, so this can change after the next one. |
 | MetaMender does not track this item yet, so it cannot keep a chosen image. | For example a season of a show without a TMDB id, or a movie set MetaMender has never managed. |
+| Item not found | The item or movie set is no longer in Kodi's library, for example because it was removed while the Details window was open. |
+| Kodi lists this file twice. MetaMender manages its other entry, so nothing can be changed here. | Use Details on the other entry of the same video file. |
 
 When only one site answered, the window still opens with that site's
 images, and a line under the heading says which site could not be reached
 (or that TMDB rejected the key).
 
 After **Use this image**, nothing is changed and a notification says why
-when the image or the item changed while the window was open ("the image
-changed since this window opened"), when Kodi did not accept the image,
-when the choice could not be saved, or when something else went wrong.
+when a scan started while the window was open ("A scan is already
+running"), when the image or the item changed while the window was open
+("the image changed since this window opened"), when Kodi did not accept
+the image, when the choice could not be saved, or when something else went
+wrong.
 
 ## Ids
 

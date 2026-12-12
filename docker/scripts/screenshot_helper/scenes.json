@@ -288,9 +288,9 @@
     "window": "script-metamender-details.xml",
     "kind": "details",
     "preset": "movie_set-chosen",
-    "focus": "poster",
+    "focus": "fanart",
     "button": true,
-    "preview": "poster-nl-1.jpg"
+    "preview": "fanart-none-2.jpg"
   },
   "details-choose-image": {
     "group": "details",

@@ -1868,7 +1868,7 @@ msgid "Now"
 msgstr ""
 
 msgctxt "#32816"
-msgid "{} likes"
+msgid "Likes: {}"
 msgstr ""
 
 msgctxt "#32817"

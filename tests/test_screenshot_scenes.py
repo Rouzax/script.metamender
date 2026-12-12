@@ -168,22 +168,33 @@ def _strings():
     return lambda i: strings.get(i, "")
 
 
-def test_picker_scenes_show_groups_and_both_markers(demo):
-    """The picker scenes list three language groups, one image Kodi holds
-    now and a different one the scan would pick, with no notes; every
-    image is a drawing shipped with the helper."""
+def test_picker_scenes_show_groups_and_their_markers(demo):
+    """The picker scenes list three language groups and the image Kodi
+    holds now. The poster's has a different image the scan would pick and
+    no notes; the wide one is the fanart the art row shows locked, so it
+    has no pick and the locked note. Every image is a drawing shipped with
+    the helper."""
+    lang = _strings()
     scenes = {name: scene for name, scene in SCENES.items() if scene["kind"] == "artpicker"}
-    assert scenes
+    assert {bool(scene.get("wide")) for scene in scenes.values()} == {False, True}
+    locked_rows = [scene["focus"] for scene in SCENES.values() if scene.get("preview")]
     for name, scene in scenes.items():
         assert scene["window"] == "script-metamender-artpicker.xml", name
-        view = demo.picker_view(scene, str(HELPER / "media"), _strings())
+        view = demo.picker_view(scene, str(HELPER / "media"), lang)
         assert len(view.groups) == 3, name
         rows = [row for group in view.groups for row in group.rows]
-        assert [row for row in rows if row.now] and [row for row in rows if row.pick], name
-        assert sum(row.now for row in rows) == sum(row.pick for row in rows) == 1, name
-        assert not any(row.now and row.pick for row in rows), name
-        assert view.notes == [], name
-        assert view.wide == bool(scene.get("wide")), name
+        assert sum(row.now for row in rows) == 1, name
+        if view.wide:
+            assert locked_rows == ["fanart"], name
+            assert not any(row.pick for row in rows), name
+            assert view.notes == [lang(32809)], name
+        else:
+            assert sum(row.pick for row in rows) == 1, name
+            assert not any(row.now and row.pick for row in rows), name
+            # Both markers in the first group, so the shot shows both.
+            assert any(r.now for r in view.groups[0].rows), name
+            assert any(r.pick for r in view.groups[0].rows), name
+            assert view.notes == [], name
         assert all(Path(path).is_file() for row in rows for path in (row.url, row.tile)), name
         assert all("{" not in text for text in (view.heading, view.sub)), name
 

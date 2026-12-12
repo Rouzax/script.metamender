@@ -208,20 +208,22 @@ def movie_set() -> tuple[MediaType, dict[str, Any], dict[str, Any], dict[str, An
     return SET, item, item_row, fs_map, keep, "Dutch"
 
 
-# The Dutch poster the user chose in the picker over the scraper's English one.
-SET_CHOSEN_POSTER = "https://image.tmdb.org/t/p/original/demoSetPosterNl.jpg"
+# The fanart the user chose in the picker over the scraper's.
+SET_FANART = "https://assets.fanart.tv/fanart/movies/500001/moviebackground/demo.jpg"
+SET_CHOSEN_FANART = "https://assets.fanart.tv/fanart/movies/500001/moviebackground/demoPick.jpg"
 
 
 def movie_set_chosen() -> tuple[MediaType, dict[str, Any], dict[str, Any], dict[str, Any],
                                 dict[str, Any], str]:
-    """The movie set after Choose image: the poster the user picked is
-    written and locked, and the scraper's poster is kept to restore."""
+    """The movie set after Choose image on its fanart: the image the user
+    picked is written and locked, and the scraper's fanart is kept to
+    restore. The poster stays the scan's, so its picker still has a pick."""
     media_type, item, item_row, fs_map, keep, language = movie_set()
-    item["poster"] = SET_CHOSEN_POSTER
-    fs_map["poster"] = _fs("locked", source="tmdb:user", next_retry="2026-11-26",
-                           written=fingerprint(SET_CHOSEN_POSTER))
-    keep["poster"] = {"original": SET_POSTER, "has_original": True, "locked": True,
-                      "written_fp": fingerprint(SET_CHOSEN_POSTER)}
+    item["fanart"] = SET_CHOSEN_FANART
+    fs_map["fanart"] = _fs("locked", source="fanart:user", next_retry="2026-11-26",
+                           written=fingerprint(SET_CHOSEN_FANART))
+    keep["fanart"] = {"original": SET_FANART, "has_original": True, "locked": True,
+                      "written_fp": fingerprint(SET_CHOSEN_FANART)}
     return media_type, item, item_row, fs_map, keep, language
 
 
@@ -231,12 +233,13 @@ PRESETS = {"episode": episode, "episode-locked": episode_locked, "episode-dutch"
 
 # The picker's string ids, as artpicker_model uses them.
 _SEPARATED, _IMAGES_FROM, _VOTES, _LIKES, _WITHOUT_TEXT = 32624, 32814, 32573, 32816, 32794
+_LOCKED = 32809
 
 # Each picker scene's groups in the order the scan tries them for the set's
 # Dutch library: (language code, group label or None for "without text",
 # [(drawing, site, score), ...]); a TMDB score is (rating, votes), a
 # fanart.tv one its likes. The poster tries Dutch first and fanart without
-# text; English comes last in both.
+# text; for this Dutch library English comes last in both.
 _POSTER_GROUPS = [
     ("nl", "Dutch", [("poster-nl-1", "tmdb", (5.6, 12)), ("poster-nl-2", "fanart", (3,))]),
     (None, None, [("poster-none-1", "tmdb", (5.4, 8)), ("poster-none-2", "fanart", (2,))]),
@@ -247,15 +250,18 @@ _FANART_GROUPS = [
     ("nl", "Dutch", [("fanart-nl-1", "fanart", (2,))]),
     ("en", "English", [("fanart-en-1", "tmdb", (5.2, 6))]),
 ]
-# Kodi holds the scraper's image; the scan would pick the first of its first step.
-_NOW = {"poster-en-1", "fanart-none-2"}
-_PICK = {"poster-nl-1", "fanart-none-1"}
+# Kodi holds fanart.tv's Dutch poster and the scan would pick TMDB's; the
+# fanart is the one the user chose (movie_set_chosen), locked, so it has no
+# pick.
+_NOW = {"poster-nl-2", "fanart-none-2"}
+_PICK = {"poster-nl-1"}
 
 
 def picker_view(scene: dict[str, Any], media: str, lang: Callable[[int], str]) -> PickerView:
-    """The picker for the chosen-poster set's poster, or its fanart for a
-    "wide" scene, listing the drawings in ``media`` (a folder) so nothing
-    is fetched. The wording comes from the add-on's strings."""
+    """The picker for the demo set's poster, or for a "wide" scene its
+    locked fanart (movie_set_chosen), listing the drawings in ``media`` (a
+    folder) so nothing is fetched. The wording comes from the add-on's
+    strings."""
     wide = bool(scene.get("wide"))
     field = "fanart" if wide else "poster"
     groups = []
@@ -276,7 +282,7 @@ def picker_view(scene: dict[str, Any], media: str, lang: Callable[[int], str]) -
     return PickerView(
         heading=lang(_SEPARATED).format(lang(FIELD_LABELS[field]), SET_TITLE),
         sub=lang(_IMAGES_FROM).format(count, "TMDB, fanart.tv"),
-        notes=[], groups=groups, wide=wide,
+        notes=[lang(_LOCKED)] if wide else [], groups=groups, wide=wide,
     )
 
 

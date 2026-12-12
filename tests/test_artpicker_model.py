@@ -3,6 +3,8 @@ scan's language steps, and its "MetaMender's pick" marker is the scan's own
 pick on the same inputs."""
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from typing import Any, Optional
 from unittest.mock import MagicMock, patch
 
@@ -51,7 +53,7 @@ _STRINGS = {
     32794: "Without text",
     32795: "Other",
     32814: "{} images from {}",
-    32816: "{} likes",
+    32816: "Likes: {}",
 }
 _NAMES = {"nl": "Dutch", "en": "English", "de": "German"}
 
@@ -68,6 +70,14 @@ def _lang(string_id: int) -> str:
 
 def _language_name(code: str) -> str:
     return _NAMES.get(code, "")
+
+
+def test_the_strings_used_here_are_the_shipped_ones():
+    """The expectations below follow the shipped wording."""
+    po = (Path(__file__).resolve().parent.parent
+          / "resources/language/resource.language.en_gb/strings.po").read_text(encoding="utf-8")
+    shipped = {int(k): v for k, v in re.findall(r'msgctxt "#(\d+)"\nmsgid "(.*)"', po)}
+    assert {k: shipped.get(k) for k in _STRINGS} == _STRINGS
 
 
 def _tmdb_url(name: str, size: str = "original") -> str:
@@ -237,7 +247,7 @@ def test_score_and_size():
     rows = {r.url: r for r in _rows(_view(_inputs(tmdb=_ok(record), fanart_answer=_ok(answer))))}
 
     assert (rows[_tmdb_url("p_nl")].score, rows[_tmdb_url("p_nl")].size) == ("7.2 (31 votes)", "")
-    assert (rows[_fanart_url("hd")].score, rows[_fanart_url("hd")].size) == ("4 likes", "HD")
+    assert (rows[_fanart_url("hd")].score, rows[_fanart_url("hd")].size) == ("Likes: 4", "HD")
     assert rows[_fanart_url("sd")].size == "SD"
 
 
