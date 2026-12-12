@@ -1870,3 +1870,15 @@ msgstr ""
 msgctxt "#32816"
 msgid "{} likes"
 msgstr ""
+
+msgctxt "#32817"
+msgid "MetaMender does not manage this image, so it has no pick of its own."
+msgstr ""
+
+msgctxt "#32818"
+msgid "Something went wrong. Nothing was changed."
+msgstr ""
+
+msgctxt "#32819"
+msgid "MetaMender does not track this item yet, so it cannot keep a chosen image."
+msgstr ""

@@ -122,6 +122,7 @@ def _inputs(
     locked: bool = False,
     verdict: Optional[str] = None,
     nfo_unknown: bool = False,
+    unmanaged: bool = False,
     no_ids: bool = False,
     season: Optional[int] = None,
     media_type: Optional[str] = None,
@@ -133,6 +134,7 @@ def _inputs(
         candidates=Candidates(tmdb, fanart_answer, False), kodi_value=kodi_value,
         locked=locked, verdict=verdict, nfo_unknown=nfo_unknown, no_ids=no_ids,
         season=season, media_type=media_type or ("season" if season is not None else "movie"),
+        unmanaged=unmanaged,
     )
 
 
@@ -361,8 +363,9 @@ def _transient_choose(slot: SlotInputs, record: Any, _fanart: Any) -> Any:
     ({"verdict": GATE_PROTECTED}, False, "#32812"),
     ({"nfo_unknown": True}, False, "#32813"),
     ({"locked": True}, False, "#32809"),
+    ({"unmanaged": True}, False, "#32817"),
 ], ids=["tmdb_down", "fanart_down", "tmdb_key", "transient", "changed", "local",
-        "protected", "nfo_unknown", "locked"])
+        "protected", "nfo_unknown", "locked", "unmanaged"])
 def test_no_marker_reasons(kwargs, transient, note):
     # The fanart.tv poster wins on both sites' answers, so it depends on
     # fanart.tv answering.
@@ -380,6 +383,14 @@ def test_no_marker_reasons(kwargs, transient, note):
 
     assert _marked(view) == []
     assert note in view.notes
+
+
+def test_unmanaged_slot_never_asks_for_a_pick():
+    with patch.object(artpicker_model, "choose_art") as choose:
+        view = _view(_inputs(unmanaged=True))
+    choose.assert_not_called()
+    assert _marked(view) == [] and view.notes == ["#32817"]
+    assert view.groups
 
 
 @pytest.mark.parametrize("kwargs", [

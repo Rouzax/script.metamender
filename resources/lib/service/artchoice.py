@@ -36,7 +36,7 @@ Logging:
 from __future__ import annotations
 
 import sqlite3
-from typing import TYPE_CHECKING, Any, NamedTuple, Optional, Union
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple, Optional, Union
 
 import xbmc
 import xbmcgui
@@ -65,7 +65,7 @@ from resources.lib.engine.artpick import (
     written_fp_for,
 )
 from resources.lib.engine.protect import fingerprint
-from resources.lib.engine.scan import _image_languages
+from resources.lib.engine.scan import _image_languages, candidate_fields
 from resources.lib.engine.scanctx import LANGUAGE_FIELDS, kodi_form
 from resources.lib.engine.sets import set_nfo_state
 from resources.lib.providers.languages import tmdb_language
@@ -264,10 +264,10 @@ _OUTCOME_MESSAGES = {
     NOT_USABLE: 32801,
     SAVE_FAILED: 32799,
     KODI_REFUSED: 32800,
-    NO_IDENTITY: 32805,
+    NO_IDENTITY: 32819,
 }
 # Told for an unexpected error anywhere in Choose image.
-_FAILED_MESSAGE = 32800
+_FAILED_MESSAGE = 32818
 _LOOKING_UP = 32797
 _ITEM_NOT_FOUND = 32345
 # Kodi lists the file twice and MetaMender manages the other entry.
@@ -288,6 +288,7 @@ class _Slot(NamedTuple):
     locked: bool
     verdict: Optional[str]
     nfo_unknown: bool
+    unmanaged: bool
     image_languages: tuple[str, ...]
     tmdb_language: str
     api_key: str
@@ -362,10 +363,17 @@ def _gather(media_type: MediaType, kodi_id: int, field: str) -> Union[_Slot, _Re
     file_path = str(item.get("file") or "")
     lib = libraries.for_file(file_path)
     folder_language, fallback_lang, art_source = "", "", "tmdb"
+    # No scan picks for the slot: the item is in no included library or
+    # folder, the art type is not ticked, or it is a set the scan leaves
+    # alone (scan.run_scan's gates and candidate_fields).
+    unmanaged = lib is None or (media_type is SET and not scan_identity)
     if lib is not None:
-        _included, folder_language, fallback_lang = libraries.folder_settings(file_path, lib)
+        included_here, folder_language, fallback_lang = libraries.folder_settings(
+            file_path, lib)
         fallback_lang = fallback_lang.strip()
         art_source = "fanart" if lib.art_source == ART_SOURCE_FANART else "tmdb"
+        unmanaged = (unmanaged or not (lib.included and included_here)
+                     or field not in candidate_fields(media_type, lib.fields()))
     language = folder_language or str(settings["ui_language"])
     fill_only = frozenset() if folder_language else LANGUAGE_FIELDS.union(TEXT_ART_FIELDS)
 
@@ -395,6 +403,7 @@ def _gather(media_type: MediaType, kodi_id: int, field: str) -> Union[_Slot, _Re
         locked=bool(keep_entry.get("locked")),
         verdict=verdict,
         nfo_unknown=state == UNREACHABLE,
+        unmanaged=unmanaged,
         image_languages=_image_languages(language, fallback_lang),
         tmdb_language=tmdb_language(language),
         api_key=str(settings.get("tmdb_api_key") or ""),
@@ -403,22 +412,37 @@ def _gather(media_type: MediaType, kodi_id: int, field: str) -> Union[_Slot, _Re
     )
 
 
-def _fetch(target: _Slot, heading: str) -> Candidates:
-    """Both sites' candidates behind a progress dialog that Back, and Kodi
-    shutting down, cancel."""
+def _fetch(target: _Slot, should_stop: Callable[[], bool]) -> Candidates:
+    """Both sites' candidates; none asked when neither has an id."""
     if target.no_ids:
         none = SiteAnswer(SITE_NONE, None)
         return Candidates(none, none, False)
+    return fetch_candidates(
+        target.opened.media_type, target.ids, target.opened.field,
+        target.image_languages, target.tmdb_language, target.api_key,
+        target.fanart_client_key, should_stop,
+    )
+
+
+def _read_and_fetch(
+    media_type: MediaType, kodi_id: int, field: str,
+) -> tuple[Union[_Slot, _Refusal], Optional[Candidates]]:
+    """The slot and its candidates behind one progress dialog, which is up
+    from the first share access (NFO, local art) on; Back and Kodi shutting
+    down cancel it. Candidates are None when refused or cancelled before
+    the fetch."""
     monitor = xbmc.Monitor()
     dialog = xbmcgui.DialogProgress()
-    dialog.create(heading, lang(_LOOKING_UP))
+    dialog.create(lang(FIELD_LABELS.get(field, 0)) or field, lang(_LOOKING_UP))
+
+    def should_stop() -> bool:
+        return bool(dialog.iscanceled() or monitor.abortRequested())
+
     try:
-        return fetch_candidates(
-            target.opened.media_type, target.ids, target.opened.field,
-            target.image_languages, target.tmdb_language, target.api_key,
-            target.fanart_client_key,
-            lambda: bool(dialog.iscanceled() or monitor.abortRequested()),
-        )
+        target = _gather(media_type, kodi_id, field)
+        if isinstance(target, _Refusal) or should_stop():
+            return target, None
+        return target, _fetch(target, should_stop)
     finally:
         dialog.close()
 
@@ -436,9 +460,11 @@ def _write(target: _Slot, url: str, provider: str) -> str:
         tracker = TrackerDB(details._get_db_path())
         return write_pick(tracker, target.opened, url, provider)
     finally:
-        release_scan_lock()
-        if tracker is not None:
-            tracker.close()
+        try:
+            release_scan_lock()
+        finally:
+            if tracker is not None:
+                tracker.close()
 
 
 def _choose(media_type: MediaType, kodi_id: int, field: str) -> str:
@@ -451,13 +477,11 @@ def _choose(media_type: MediaType, kodi_id: int, field: str) -> str:
         notify(lang(_OUTCOME_MESSAGES[SCAN_RUNNING]))
         return SCAN_RUNNING
     release_scan_lock()
-    target = _gather(media_type, kodi_id, field)
+    target, candidates = _read_and_fetch(media_type, kodi_id, field)
     if isinstance(target, _Refusal):
         notify(lang(target.message))
         return target.outcome
-    field_label = lang(FIELD_LABELS.get(field, 0)) or field
-    candidates = _fetch(target, field_label)
-    if candidates.cancelled:
+    if candidates is None or candidates.cancelled:
         return CANCELLED
     slot = target.slot
     season = target.ids.season
@@ -465,9 +489,10 @@ def _choose(media_type: MediaType, kodi_id: int, field: str) -> str:
         slot = slot._replace(tie_break=season_tie_break_for(
             candidates.fanart.record, season, target.show_seasons))
     view = build_picker(PickerInputs(
-        field=field, title=target.title, slot=slot, candidates=candidates, kodi_value=target.opened.kodi_value,
-        locked=target.locked, verdict=target.verdict, nfo_unknown=target.nfo_unknown,
-        media_type=media_type.name, no_ids=target.no_ids, season=season,
+        field=field, title=target.title, slot=slot, candidates=candidates,
+        kodi_value=target.opened.kodi_value, locked=target.locked, verdict=target.verdict,
+        nfo_unknown=target.nfo_unknown, media_type=media_type.name, no_ids=target.no_ids,
+        season=season, unmanaged=target.unmanaged,
     ), lang, language_name)
     if isinstance(view, int):
         notify(lang(view))

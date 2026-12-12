@@ -67,6 +67,7 @@ _TMDB_DOWN = 32807
 _TEXTLESS_ONLY = 32808
 _LOCKED = 32809
 _NFO_UNKNOWN = 32813
+_UNMANAGED = 32817
 # Why the scan picks nothing for a slot the gate leaves alone.
 _VERDICT_REASONS = {
     GATE_CHANGED: 32810,
@@ -93,7 +94,9 @@ class PickerInputs(NamedTuple):
     be read when the NFO check ran; ``no_ids`` means no site that serves the
     field could be asked for want of an id (artfetch.pick_ids); ``season``
     is a season's number, None for any other item; ``media_type`` is the
-    item's MediaType name."""
+    item's MediaType name; ``unmanaged`` means no scan manages the slot (the
+    item is in no included library or folder, the art type is not ticked, or
+    it is a set the scan leaves alone), so there is no scan pick to mark."""
     field: str
     title: str
     slot: SlotInputs
@@ -105,6 +108,7 @@ class PickerInputs(NamedTuple):
     media_type: str
     no_ids: bool = False
     season: Optional[int] = None
+    unmanaged: bool = False
 
 
 class PickerRow(NamedTuple):
@@ -179,10 +183,12 @@ def _pick_key(
     """The image key of the scan's pick, or "" when there is no pick to
     mark, with the reason in ``notes`` when the slot is left alone. An
     ``incomplete`` list already has its site's note from the caller. The
-    scan leaves a locked or gated slot alone, so choose_art is not asked
-    for one."""
+    scan leaves an unmanaged, locked or gated slot alone, so choose_art is
+    not asked for one."""
     reason: Optional[int] = None
-    if inputs.locked:
+    if inputs.unmanaged:
+        reason = _UNMANAGED
+    elif inputs.locked:
         reason = _LOCKED
     elif inputs.verdict is not None:
         reason = _VERDICT_REASONS.get(inputs.verdict)
