@@ -191,6 +191,11 @@ def focus_after_action(key: str, action: str, row: DetailRow | None) -> int:
     return UPDATE_NOW
 
 
+def row_for_key(rows: list[DetailRow], key: str) -> DetailRow | None:
+    """The row ``key`` of a view, None when the view no longer has it."""
+    return next((row for row in rows if row.key == key), None)
+
+
 def focus_builtin(control_id: int) -> str:
     """The builtin that moves the focus to ``control_id``."""
     return "SetFocus({})".format(control_id)
@@ -302,8 +307,10 @@ class DetailsWindow(xbmcgui.WindowXMLDialog):
             if row is not None and action is not None and self._reload():
                 # Kodi will not focus a button this callback just made visible
                 # (setFocusId); the queued builtin runs once the GUI has caught up.
-                xbmc.executebuiltin(focus_builtin(
-                    focus_after_action(row.key, action, self._selected())))
+                # The list's selection is read from the view: Kodi applies
+                # _fill's selectItem after this callback, so it is stale here.
+                xbmc.executebuiltin(focus_builtin(focus_after_action(
+                    row.key, action, row_for_key(self.view.rows, row.key))))
 
 
 def show_details_window(session: SessionLike, view: ViewLike) -> None:

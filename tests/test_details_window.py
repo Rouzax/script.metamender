@@ -22,6 +22,7 @@ from resources.lib.ui.details_window import (
     header_properties,
     list_entries,
     press_row_action,
+    row_for_key,
     skip_heading,
 )
 from resources.lib.ui.theme import THEMES
@@ -189,6 +190,12 @@ def test_focus_goes_to_update_now_when_the_action_is_gone():
     # Restore after a pick leaves only Choose image: Restore is gone.
     assert focus_after_action("poster", "restore", _UNPICKED) == UPDATE_NOW
     assert focus_after_action("poster", "unlock", _UNPICKED) == UPDATE_NOW
+
+
+def test_row_for_key_reads_the_reloaded_rows():
+    rows = _rows()
+    assert row_for_key(rows, "plot") is rows[1]
+    assert row_for_key(rows, "poster") is None
 
 
 def test_focus_is_moved_by_a_queued_builtin():
