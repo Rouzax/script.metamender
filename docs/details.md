@@ -123,7 +123,7 @@ Pressing it shows "Looking up images..." while MetaMender asks both sites;
 Back stops the lookup. While a scan is running it says "A scan is already
 running" and does nothing; try again when the scan is done.
 
-![The Choose image window for a poster](screenshots/details/details-choose-image.png)
+![The Choose image window for a poster of a set in a Spanish library, with Portuguese as its fallback](screenshots/details/details-choose-image.png)
 
 The window lists the images on the left, grouped by language in the order
 MetaMender tries them for the item's library: for a poster, the library's
@@ -153,7 +153,7 @@ Two markers help you choose:
 For wide art (fanart, landscape, banners and clear logos), the image fills the
 top of the right side, with its details under it:
 
-![The Choose image window for fanart](screenshots/details/details-choose-image-wide.png)
+![The Choose image window for fanart you chose and locked: no MetaMender's pick, and the line under the heading says why](screenshots/details/details-choose-image-wide.png)
 
 Select an image and choose **Use this image**. MetaMender writes it to
 Kodi and locks the slot, so no scan replaces it. The row then shows the

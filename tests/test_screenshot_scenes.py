@@ -141,25 +141,31 @@ def test_details_scenes_focus_rows_their_demo_item_has(demo):
             assert focused[0].actions, f"{name}: the focused row has no button"
 
 
-def test_a_scene_shows_an_art_row_with_every_action_and_its_preview(demo):
-    """docs/details.md shows the buttons of an art row the user chose an
-    image for: Restore original, Unlock and Choose image. Its preview is a
-    drawing shipped with the helper, so the shot fetches nothing."""
-    from resources.lib.ui.details_model import (
-        ACTION_CHOOSE, ACTION_RESTORE, ACTION_UNLOCK, build_rows,
-    )
-    shown = []
+def _art_row_scenes(demo):
+    """(scene name, focused row) of each Details scene focused on a row
+    that offers Choose image."""
+    from resources.lib.ui.details_model import ACTION_CHOOSE, build_rows
+    found = []
     for name, scene in SCENES.items():
-        if scene["kind"] != "details" or not scene.get("preview"):
+        if scene["kind"] != "details":
             continue
-        assert (HELPER / "media" / scene["preview"]).is_file(), name
         media_type, item, item_row, fs_map, keep, language = demo.PRESETS[scene["preset"]]()
         rows = build_rows(media_type, item, item_row, fs_map, keep, demo.TODAY,
                           language=language)
         row = next(r for r in rows if r.key == scene["focus"])
-        assert row.image, name
-        shown.append((row.locked, row.actions))
-    assert (True, (ACTION_RESTORE, ACTION_UNLOCK, ACTION_CHOOSE)) in shown
+        if ACTION_CHOOSE in row.actions:
+            found.append((name, row))
+    return found
+
+
+def test_a_scene_shows_an_art_row_with_every_action_and_its_preview(demo):
+    """docs/details.md shows the buttons of an art row the user chose an
+    image for: Restore original, Unlock and Choose image, with the chosen
+    image (real fanart.tv art) as its preview."""
+    from resources.lib.ui.details_model import ACTION_CHOOSE, ACTION_RESTORE, ACTION_UNLOCK
+    rows = [row for _, row in _art_row_scenes(demo)]
+    assert any(row.locked and row.actions == (ACTION_RESTORE, ACTION_UNLOCK, ACTION_CHOOSE)
+               and row.image == demo.TOY_STORY_CHOSEN_FANART for row in rows)
 
 
 def _strings():
@@ -168,34 +174,35 @@ def _strings():
     return lambda i: strings.get(i, "")
 
 
+_LANGUAGES = {"es": "Spanish", "pt": "Portuguese", "en": "English"}
+
+
 def test_picker_scenes_show_groups_and_their_markers(demo):
-    """The picker scenes list three language groups and the image Kodi
-    holds now. The poster's has a different image the scan would pick and
-    no notes; the wide one is the fanart the art row shows locked, so it
-    has no pick and the locked note. Every image is a drawing shipped with
-    the helper."""
+    """The poster picker lists three language groups with the image Kodi
+    holds and a different one the scan would pick, and no notes. The wide
+    one is the fanart the art row shows locked: Now on that image, no pick
+    and the locked note. Every image is a real fanart.tv one; the list
+    tiles are its previews."""
+    from resources.lib.engine.art import WEB_FANART, classify
     lang = _strings()
     scenes = {name: scene for name, scene in SCENES.items() if scene["kind"] == "artpicker"}
     assert {bool(scene.get("wide")) for scene in scenes.values()} == {False, True}
-    locked_rows = [scene["focus"] for scene in SCENES.values() if scene.get("preview")]
     for name, scene in scenes.items():
         assert scene["window"] == "script-metamender-artpicker.xml", name
-        view = demo.picker_view(scene, str(HELPER / "media"), lang)
-        assert len(view.groups) == 3, name
+        view = demo.picker_view(scene, lang, lambda code: _LANGUAGES.get(code, ""))
         rows = [row for group in view.groups for row in group.rows]
         assert sum(row.now for row in rows) == 1, name
         if view.wide:
-            assert locked_rows == ["fanart"], name
+            assert [row.url for row in rows if row.now] == [demo.TOY_STORY_CHOSEN_FANART]
             assert not any(row.pick for row in rows), name
             assert view.notes == [lang(32809)], name
         else:
+            assert [g.label for g in view.groups] == ["Spanish", "Portuguese", "English"]
             assert sum(row.pick for row in rows) == 1, name
             assert not any(row.now and row.pick for row in rows), name
-            # Both markers in the first group, so the shot shows both.
-            assert any(r.now for r in view.groups[0].rows), name
-            assert any(r.pick for r in view.groups[0].rows), name
             assert view.notes == [], name
-        assert all(Path(path).is_file() for row in rows for path in (row.url, row.tile)), name
+        assert all(classify(row.url) == WEB_FANART and "/preview/" in row.tile
+                   for row in rows), name
         assert all("{" not in text for text in (view.heading, view.sub)), name
 
 

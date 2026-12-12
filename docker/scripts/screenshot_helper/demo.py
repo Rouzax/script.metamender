@@ -8,16 +8,17 @@ details model, so the wording is exactly what a user sees.
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import replace
 from typing import Any, Callable
 
 from resources.lib.data.libraries import TITLE_ORIGINAL, Library, LibraryConfig, new_library
 from resources.lib.data.media_types import EPISODE, MOVIE, SET, MediaType
 from resources.lib.data.sources import CONTENT_MOVIES, CONTENT_TVSHOWS, CONTENT_UNKNOWN
+from resources.lib.engine.art import Poster
+from resources.lib.engine.artpick import SlotInputs
 from resources.lib.engine.protect import fingerprint
-from resources.lib.ui.artpicker_model import PickerGroup, PickerRow, PickerView
-from resources.lib.ui.field_labels import FIELD_LABELS
+from resources.lib.service.artfetch import SITE_NONE, SITE_OK, Candidates, SiteAnswer
+from resources.lib.ui.artpicker_model import PickerInputs, PickerView, build_picker
 from resources.lib.ui.setup_model import SetupState, initial_state
 
 # The scenes are dated, so a re-take gives the same "next check" dates.
@@ -208,83 +209,80 @@ def movie_set() -> tuple[MediaType, dict[str, Any], dict[str, Any], dict[str, An
     return SET, item, item_row, fs_map, keep, "Dutch"
 
 
-# The fanart the user chose in the picker over the scraper's.
-SET_FANART = "https://assets.fanart.tv/fanart/movies/500001/moviebackground/demo.jpg"
-SET_CHOSEN_FANART = "https://assets.fanart.tv/fanart/movies/500001/moviebackground/demoPick.jpg"
+# The Toy Story Collection's real fanart.tv images (TMDB collection 10194):
+# the scenes that show art name a real set so the images are real. Kodi
+# fetches them when the shot is taken. Likes as fanart.tv gave them; the
+# Czech and Chinese posters are left out, as no scene's languages reach them.
+TOY_STORY = "Toy Story Collection"
+_FANART = "https://assets.fanart.tv/fanart/toy-story-collection-{}.jpg"
+TOY_STORY_FANART = {
+    "poster": [
+        Poster(_FANART.format("55218be2dec13"), "fanart", "en", (13,)),
+        Poster(_FANART.format("553d431fe4a9b"), "fanart", "en", (5,)),
+        Poster(_FANART.format("58fe228358795"), "fanart", "es", (4,)),
+        Poster(_FANART.format("59b2b84c46068"), "fanart", "en", (3,)),
+        Poster(_FANART.format("5d964d07552eb"), "fanart", "pt", (3,)),
+    ],
+    "fanart": [
+        Poster(_FANART.format("553d4337db343"), "fanart", None, (4,)),
+        Poster(_FANART.format("5d964a72c78c6"), "fanart", None, (3,)),
+    ],
+}
+# The poster Kodi holds (the scraper's) and the fanart the user chose.
+TOY_STORY_POSTER = TOY_STORY_FANART["poster"][0].url
+TOY_STORY_CHOSEN_FANART = TOY_STORY_FANART["fanart"][1].url
+TOY_STORY_SCRAPER_FANART = "https://image.tmdb.org/t/p/original/demoToyStoryBackdrop.jpg"
+TOY_STORY_PLOT = "The films about a cowboy doll, a space ranger and the toys they share a room with."
 
 
 def movie_set_chosen() -> tuple[MediaType, dict[str, Any], dict[str, Any], dict[str, Any],
                                 dict[str, Any], str]:
-    """The movie set after Choose image on its fanart: the image the user
-    picked is written and locked, and the scraper's fanart is kept to
-    restore. The poster stays the scan's, so its picker still has a pick."""
-    media_type, item, item_row, fs_map, keep, language = movie_set()
-    item["fanart"] = SET_CHOSEN_FANART
-    fs_map["fanart"] = _fs("locked", source="fanart:user", next_retry="2026-11-26",
-                           written=fingerprint(SET_CHOSEN_FANART))
-    keep["fanart"] = {"original": SET_FANART, "has_original": True, "locked": True,
-                      "written_fp": fingerprint(SET_CHOSEN_FANART)}
-    return media_type, item, item_row, fs_map, keep, language
+    """A movie set in a Spanish library after Choose image on its fanart:
+    the image the user picked is written and locked, and the scraper's
+    fanart is kept to restore. Its name and plot are the scraper's."""
+    item = {
+        "setid": 4, "title": TOY_STORY, "plot": TOY_STORY_PLOT,
+        "poster": TOY_STORY_POSTER, "fanart": TOY_STORY_CHOSEN_FANART,
+        "premiered": "1995-11-22", "collection_id": "10194", "set_moves": [],
+    }
+    item_row = {"tmdb_id": "10194", "last_seen": TODAY, "match_note": ""}
+    fs_map = {
+        "title": _fs("unchanged", source="tmdb", next_retry="2026-11-26"),
+        "plot": _fs("unchanged", source="tmdb", next_retry="2026-11-26"),
+        "poster": _fs("unchanged", source="fanart", next_retry="2026-11-26"),
+        "fanart": _fs("locked", source="fanart:user", next_retry="2026-11-26",
+                      written=fingerprint(TOY_STORY_CHOSEN_FANART)),
+    }
+    keep = {"fanart": {"original": TOY_STORY_SCRAPER_FANART, "has_original": True,
+                       "locked": True, "written_fp": fingerprint(TOY_STORY_CHOSEN_FANART)}}
+    return SET, item, item_row, fs_map, keep, "Spanish"
 
 
 PRESETS = {"episode": episode, "episode-locked": episode_locked, "episode-dutch": episode_dutch,
            "episode-not-matched": episode_not_matched, "movie": movie, "movie_set": movie_set,
            "movie_set-chosen": movie_set_chosen}
 
-# The picker's string ids, as artpicker_model uses them.
-_SEPARATED, _IMAGES_FROM, _VOTES, _LIKES, _WITHOUT_TEXT = 32624, 32814, 32573, 32816, 32794
-_LOCKED = 32809
-
-# Each picker scene's groups in the order the scan tries them for the set's
-# Dutch library: (language code, group label or None for "without text",
-# [(drawing, site, score), ...]); a TMDB score is (rating, votes), a
-# fanart.tv one its likes. The poster tries Dutch first and fanart without
-# text; for this Dutch library English comes last in both.
-_POSTER_GROUPS = [
-    ("nl", "Dutch", [("poster-nl-1", "tmdb", (5.6, 12)), ("poster-nl-2", "fanart", (3,))]),
-    (None, None, [("poster-none-1", "tmdb", (5.4, 8)), ("poster-none-2", "fanart", (2,))]),
-    ("en", "English", [("poster-en-1", "tmdb", (5.8, 41))]),
-]
-_FANART_GROUPS = [
-    (None, None, [("fanart-none-1", "tmdb", (5.5, 9)), ("fanart-none-2", "fanart", (4,))]),
-    ("nl", "Dutch", [("fanart-nl-1", "fanart", (2,))]),
-    ("en", "English", [("fanart-en-1", "tmdb", (5.2, 6))]),
-]
-# Kodi holds fanart.tv's Dutch poster and the scan would pick TMDB's; the
-# fanart is the one the user chose (movie_set_chosen), locked, so it has no
-# pick.
-_NOW = {"poster-nl-2", "fanart-none-2"}
-_PICK = {"poster-nl-1"}
-
-
-def picker_view(scene: dict[str, Any], media: str, lang: Callable[[int], str]) -> PickerView:
-    """The picker for the demo set's poster, or for a "wide" scene its
-    locked fanart (movie_set_chosen), listing the drawings in ``media`` (a
-    folder) so nothing is fetched. The wording comes from the add-on's
-    strings."""
+def picker_view(scene: dict[str, Any], lang: Callable[[int], str],
+                language_name: Callable[[str], str]) -> PickerView:
+    """The picker the add-on builds for the Toy Story Collection in a
+    Spanish library with Portuguese as its fallback, from fanart.tv's real
+    images (TMDB is left out: its images are not part of the demo). The
+    poster's slot is the scan's to change, so it has a pick; a "wide" scene
+    shows the fanart, locked by the user's choice (movie_set_chosen)."""
     wide = bool(scene.get("wide"))
     field = "fanart" if wide else "poster"
-    groups = []
-    for code, label, images in (_FANART_GROUPS if wide else _POSTER_GROUPS):
-        label = label or lang(_WITHOUT_TEXT)
-        rows = []
-        for name, site, score in images:
-            path = os.path.join(media, name + ".jpg")
-            rows.append(PickerRow(
-                url=path, tile=path, provider=site, lang=code, lang_label=label,
-                score=(lang(_VOTES).format("{:.1f}".format(score[0]), score[1])
-                       if site == "tmdb" else lang(_LIKES).format(score[0])),
-                size="" if site == "tmdb" else "HD",
-                now=name in _NOW, pick=name in _PICK,
-            ))
-        groups.append(PickerGroup(code, label, rows))
-    count = sum(len(group.rows) for group in groups)
-    return PickerView(
-        heading=lang(_SEPARATED).format(lang(FIELD_LABELS[field]), SET_TITLE),
-        sub=lang(_IMAGES_FROM).format(count, "TMDB, fanart.tv"),
-        notes=[lang(_LOCKED)] if wide else [], groups=groups, wide=wide,
-    )
-
+    current = TOY_STORY_CHOSEN_FANART if wide else TOY_STORY_POSTER
+    slot = SlotInputs(field=field, art_source="fanart", folder_lang="es-ES",
+                      fallback_lang="pt-PT", current=current, english=False)
+    view = build_picker(PickerInputs(
+        field=field, title=TOY_STORY, slot=slot,
+        candidates=Candidates(SiteAnswer(SITE_NONE, None),
+                              SiteAnswer(SITE_OK, TOY_STORY_FANART), False),
+        kodi_value=current, locked=wide, verdict=None, nfo_unknown=False,
+        media_type="set",
+    ), lang, language_name)
+    assert isinstance(view, PickerView), view
+    return view
 
 # Shaped like a TMDB key, but not one.
 DEMO_KEY = "demo0key0for0screenshots0only00"
