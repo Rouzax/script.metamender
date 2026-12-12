@@ -288,6 +288,21 @@ def test_heading_and_sub():
     assert view.sub == "5 images from TMDB, fanart.tv"
 
 
+@pytest.mark.parametrize("tmdb, fanart_answer, sub", [
+    (_DOWN, _FANART_OK, "2 images from fanart.tv"),
+    (SiteAnswer(SITE_KEY, None), _FANART_OK, "2 images from fanart.tv"),
+    (SiteAnswer(SITE_NO_KEY, None), _FANART_OK, "2 images from fanart.tv"),
+    (_TMDB_OK, _DOWN, "3 images from TMDB"),
+])
+def test_sub_names_only_the_site_that_answered(tmdb, fanart_answer, sub):
+    """One site failed and the other answered: the count and the site
+    named are the answering site's, and the failed one has its note."""
+    view = _view(_inputs("poster", tmdb, fanart_answer))
+
+    assert view.sub == sub
+    assert view.notes
+
+
 # Season art: fanart.tv's answer for the show, TMDB's season posters.
 def _uniq_url(name: str, seconds: int) -> str:
     return "https://assets.fanart.tv/fanart/tv/1/seasonposter/{}-{:08x}00000.jpg".format(

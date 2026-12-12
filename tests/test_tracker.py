@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from unittest.mock import patch
 
 from resources.lib.constants import SCHEMA_VERSION
-from resources.lib.data.tracker import TrackerDB
+from resources.lib.data import tracker as tracker_mod
+from resources.lib.data.tracker import SlotState, TrackerDB
 
 
 def test_create_db(tmp_path):
@@ -379,7 +381,6 @@ from datetime import date
 
 
 def test_record_field_fetch_increments_count(tmp_path, kodi_stubs):
-    from resources.lib.data.tracker import TrackerDB
     t = TrackerDB(str(tmp_path / "t.db"))
     t.upsert_item("movie", "Air", kodi_id=1, tmdb_id="1")
     t.record_field_fetch("movie", "Air", "plot", next_retry="2026-07-01", source="tmdb")
@@ -392,7 +393,6 @@ def test_record_field_fetch_increments_count(tmp_path, kodi_stubs):
 
 
 def test_reset_field_clock(tmp_path, kodi_stubs):
-    from resources.lib.data.tracker import TrackerDB
     t = TrackerDB(str(tmp_path / "t.db"))
     t.upsert_item("movie", "Air", kodi_id=1, tmdb_id="1")
     t.record_field_fetch("movie", "Air", "plot", next_retry="2026-07-01")
@@ -405,7 +405,6 @@ def test_reset_field_clock(tmp_path, kodi_stubs):
 
 
 def test_reset_field_clock_records_written_value_and_keeps_old(tmp_path, kodi_stubs):
-    from resources.lib.data.tracker import TrackerDB
     t = TrackerDB(str(tmp_path / "t.db"))
     t.upsert_item("movie", "Air", kodi_id=1, tmdb_id="1")
     t.record_field_fetch("movie", "Air", "plot", next_retry="2026-07-01", written_value="a")
@@ -541,9 +540,6 @@ CREATE TABLE scan_state (key TEXT PRIMARY KEY, value TEXT);
 
 
 def test_older_schema_is_recreated(tmp_path, monkeypatch):
-    import sqlite3
-    from resources.lib.data import tracker as tracker_mod
-
     path = str(tmp_path / "v2.db")
     conn = sqlite3.connect(path)
     conn.executescript(_V2_SCHEMA_SQL)
@@ -1613,6 +1609,37 @@ def test_read_slot_tells_whether_the_item_is_tracked(tmp_path):
     db = _tracked(tmp_path)
     assert db.read_slot("movie", "Heat (1995)", "poster").tracked is True
     assert db.read_slot("movie", "Nope", "poster").tracked is False
+
+
+def test_read_slot_of_an_untracked_item_keeps_its_keep_row(tmp_path):
+    """An item without a row can still have a field_keep row (keep rows are
+    keyed by identity); the snapshot carries it and no status."""
+    db = _tracked(tmp_path)
+    assert db.read_slot("movie", "Nope", "poster") == SlotState(None, None, False)
+    db.set_locked("movie", "Nope", "poster", True)
+    saved = db.read_slot("movie", "Nope", "poster")
+    assert saved.tracked is False and saved.status is None
+    assert saved.keep is not None and saved.keep["locked"] is True
+
+
+def test_record_pick_reports_a_failed_write(tmp_path):
+    db = _tracked(tmp_path)
+    _fail_writes(db)
+    db._get_item_id = lambda *a: 1
+    with patch.object(tracker_mod, "log") as log:
+        assert db.record_pick("movie", "Heat (1995)", "poster", "fp1", "fanart:user") is False
+    log.exception.assert_called_once()
+    assert log.exception.call_args.kwargs["event"] == "tracker.error"
+
+
+def test_write_back_slot_reports_a_failed_write(tmp_path):
+    db = _tracked(tmp_path)
+    saved = db.read_slot("movie", "Heat (1995)", "poster")
+    _fail_writes(db)
+    with patch.object(tracker_mod, "log") as log:
+        assert db.write_back_slot("movie", "Heat (1995)", "poster", saved) is False
+    log.exception.assert_called_once()
+    assert log.exception.call_args.kwargs["event"] == "tracker.error"
 
 
 def test_write_back_removes_an_item_row_the_pick_created(tmp_path):
