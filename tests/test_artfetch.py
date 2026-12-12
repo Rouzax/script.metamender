@@ -13,7 +13,9 @@ import pytest
 from resources.lib.constants import FANART_API_KEY
 from resources.lib.data.media_types import MOVIE, SEASON, SET, TVSHOW
 from resources.lib.engine.art import Poster
-from resources.lib.engine.scan import image_languages
+from resources.lib.engine.artsources import fanart_request
+from resources.lib.engine.ids import known_ids
+from resources.lib.engine.scan import image_languages, item_kodi_ids
 from resources.lib.service import artfetch
 from resources.lib.service.artfetch import (
     SITE_DOWN,
@@ -342,8 +344,6 @@ def test_pick_ids_season_and_set() -> None:
     (SET, {"collection_id": "2344"}, {"tmdb_id": "9"}),
 ])
 def test_pick_ids_are_the_ids_the_scan_starts_from(media_type, item, row) -> None:
-    from resources.lib.engine.ids import known_ids
-    from resources.lib.engine.scan import item_kodi_ids
     expected = known_ids(item_kodi_ids(item, media_type), row or {})
     assert pick_ids(media_type, item, row)[:3] == expected
 
@@ -362,7 +362,6 @@ def test_pick_ids_are_the_ids_the_scan_starts_from(media_type, item, row) -> Non
 def test_fanart_request_is_shared_with_the_scan(media_type, ids, key) -> None:
     """The picker asks fanart.tv the way the scan does
     (artsources._fanart_images), through one helper."""
-    from resources.lib.engine.artsources import fanart_request
     with patch(_FANART) as fanart:
         request = fanart_request(media_type, *ids, client_key="c")
         if key is None:
