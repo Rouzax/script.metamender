@@ -321,6 +321,8 @@ def _decorate(
             item["show_key"] = context.show_key
     elif media_type is TVSHOW:
         tvshowid = int(item.get("tvshowid") or -1)
+        if tvshowid < 0:
+            return
         try:
             newest = kodi.newest_episode_dates(tvshowid).get(tvshowid)
         except KodiQueryError:
@@ -338,17 +340,17 @@ def _holder_identity(
     """The identity the row's recorded Kodi entry computes, given its show's
     ids as the scan's _cached_lookup gives them; None when its show cannot
     be read, which counts as Kodi not answering."""
-    tvshowid = int(other.get("tvshowid") or -1)
+    if media_type not in (SEASON, EPISODE):
+        return compute_identity(other, media_type)
+    try:
+        context = context_for(tracker, show_contexts, int(other.get("tvshowid") or -1))
+    except KodiQueryError:
+        return None
+    if context is None:
+        return None
     if media_type is SEASON:
-        context = show_contexts.get(tvshowid)
-        other["show_tmdb_id"] = context.tmdb if context is not None else None
-    elif media_type is EPISODE:
-        try:
-            context = context_for(tracker, show_contexts, tvshowid)
-        except KodiQueryError:
-            return None
-        if context is None:
-            return None
+        other["show_tmdb_id"] = context.tmdb or None
+    else:
         other["show_key"] = context.show_key
     return compute_identity(other, media_type)
 

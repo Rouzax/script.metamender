@@ -8423,3 +8423,62 @@ class TestShowAge:
 
         assert row["fetch_count"] == 4
         assert row["next_retry"] == _today_plus(335)
+
+
+_SEASON_COPY_A = {"seasonid": 30, "tvshowid": 1, "season": 1}
+_SEASON_COPY_B = {"seasonid": 31, "tvshowid": 2, "season": 1, "show_tmdb_id": "71446",
+                  "file": "/es/La casa de papel/"}
+
+
+class TestSeasonHolderInAnotherShow:
+    """One show in two libraries: copy A's season holds the plain season
+    key. A targeted pass over copy B's season holds only B's show, so the
+    holder's show is read on demand and compares equal."""
+
+    def _seed(self, tmp_path):
+        tracker = _make_tracker(tmp_path)
+        tracker.upsert_item("season", "tmdb:71446/S01", kodi_id=30)
+        tracker.set_locked("season", "tmdb:71446/S01", "poster", True)
+        tracker.commit()
+        return tracker
+
+    def _resolve(self, tracker):
+        from resources.lib.data.kodi import ITEM_FOUND
+        from resources.lib.engine.scan import _resolve_identity
+        from resources.lib.engine.showkeys import load_show_contexts
+
+        contexts = load_show_contexts(tracker, [2])
+        with patch("resources.lib.engine.scan.lookup_item",
+                   return_value=(ITEM_FOUND, dict(_SEASON_COPY_A))):
+            return _resolve_identity(tracker, SEASON, dict(_SEASON_COPY_B), 31, contexts, {})
+
+    def test_copy_b_keeps_its_own_key(self, tmp_path, kodi_shows):
+        set_kodi_shows({1: "71446", 2: "71446"})
+        tracker = self._seed(tmp_path)
+        resolved = self._resolve(tracker)
+        row = tracker.get_item("season", "tmdb:71446/S01")
+        locks = tracker.locked_fields("season", "tmdb:71446/S01")
+        tracker.close()
+
+        assert resolved.identity == "tmdb:71446/S01|/es/La casa de papel/"
+        assert resolved.readded_from is None and not resolved.unchecked
+        assert kodi_shows.calls == [2, 1]
+        assert row["kodi_id"] == 30 and locks == {"poster"}
+
+    def test_holder_whose_show_cannot_be_read_leaves_the_season_unchecked(
+            self, tmp_path, kodi_shows):
+        from resources.lib.utils import KodiQueryError
+
+        set_kodi_shows({1: "71446", 2: "71446"})
+        tracker = self._seed(tmp_path)
+
+        def shows(tvshowid=None):
+            if tvshowid == 1:
+                raise KodiQueryError("rpc")
+            return kodi_shows(tvshowid)
+
+        with patch("resources.lib.data.kodi.get_show_ids", side_effect=shows):
+            resolved = self._resolve(tracker)
+        tracker.close()
+
+        assert resolved.unchecked

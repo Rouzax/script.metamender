@@ -1434,3 +1434,80 @@ def test_season_takes_the_show_tmdb_id_kodi_holds_now(opened, monkeypatch):
     session, view = opened["shown"][0]
     assert session.identity == "tmdb:10/S02"
     assert ("TMDB", "10") in [(n, t.split(",")[0]) for n, t in view.rows[0].lines]
+
+
+def test_episode_duplicate_row_is_read_under_its_old_own_key(opened, monkeypatch):
+    """An old ``<key>|<file>`` row of this file is the episode's own row:
+    read before the plain key, as the scan moves it."""
+    old_own = "Show S01E02|" + SHOW_EPISODE["file"]
+    _show_episode(opened, monkeypatch, old_own, locked=("plot",))
+    before = _all_rows(opened["db_path"])
+
+    details.open_details("episode", "12")
+
+    session, view = opened["shown"][0]
+    assert session.identity == old_own
+    assert next(r for r in view.rows if r.key == "plot").locked
+    tracker = TrackerDB(opened["db_path"])
+    try:
+        keys = details._read_identity(tracker, details.EPISODE, dict(SHOW_EPISODE), 12, {})
+    finally:
+        tracker.close()
+    assert keys == (old_own, "tmdb:1/S01E02|" + SHOW_EPISODE["file"], False)
+    assert _all_rows(opened["db_path"]) == before
+
+
+def _two_library_seasons(opened, monkeypatch):
+    """One show in two libraries (Kodi shows 1 and 2, one TMDB id); copy
+    A's season 30 holds the plain season row with a locked poster."""
+    opened["settings"]["toggles"] = frozenset({"posters"})
+    opened["shows"].shows = {
+        1: {"uniqueid": {"tmdb": "71446"}, "title": "Money Heist", "premiered": ""},
+        2: {"uniqueid": {"tmdb": "71446"}, "title": "La casa de papel", "premiered": ""},
+    }
+    seasons = {30: dict(SEASON_ITEM, seasonid=30, tvshowid=1, season=1),
+               31: dict(SEASON_ITEM, seasonid=31, tvshowid=2, season=1)}
+    shows = {1: dict(SHOW_ITEM, tvshowid=1, file="/series/EN/"),
+             2: dict(SHOW_ITEM, tvshowid=2, file="/series/ES/")}
+    monkeypatch.setattr(details.kodi, "get_item_by_id", lambda mt, i: dict(
+        (seasons if mt is SEASON else shows)[i]))
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("season", "tmdb:71446/S01", kodi_id=30)
+    tracker.set_locked("season", "tmdb:71446/S01", "poster", True)
+    tracker.commit()
+    tracker.close()
+
+
+def test_season_of_a_second_library_copy_reads_its_own_key(opened, monkeypatch):
+    _two_library_seasons(opened, monkeypatch)
+    before = _all_rows(opened["db_path"])
+
+    details.open_details("season", "31")
+
+    session, view = opened["shown"][0]
+    assert session.identity == "tmdb:71446/S01|/series/ES/"
+    assert session.tracked is False
+    assert opened["shows"].calls == [2, 1]
+    assert not next(r for r in view.rows if r.key == "poster").locked
+    assert _all_rows(opened["db_path"]) == before
+    tracker = TrackerDB(opened["db_path"])
+    assert tracker.get_item("season", "tmdb:71446/S01")["kodi_id"] == 30
+    assert tracker.get_keep("season", "tmdb:71446/S01")["poster"]["locked"] is True
+    tracker.close()
+
+
+def test_season_whose_holder_show_cannot_be_read_shows_the_row(opened, monkeypatch):
+    _two_library_seasons(opened, monkeypatch)
+    real = opened["shows"]
+
+    def shows(tvshowid=None):
+        if tvshowid == 1:
+            raise details.KodiQueryError("no answer")
+        return real(tvshowid)
+
+    monkeypatch.setattr(details.kodi, "get_show_ids", shows)
+
+    details.open_details("season", "31")
+
+    session, _view = opened["shown"][0]
+    assert session.identity == "tmdb:71446/S01"

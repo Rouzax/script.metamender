@@ -1588,25 +1588,24 @@ def _cached_lookup(
     cache: dict[int, tuple[str, dict[str, Any] | None]],
 ) -> tuple[str, dict[str, Any] | None]:
     """lookup_item's answer for ``kodi_id``, asked once per scan. A holder
-    episode gets its show key from its own show's context, loaded into
-    ``show_contexts`` when the pass does not hold it (another Kodi show
-    with the same best id must compare equal); when that show cannot be
-    read, the answer is ITEM_FAILED, as for a failed lookup."""
+    season or episode gets its show's TMDB id or key from its own show's
+    context, loaded into ``show_contexts`` when the pass does not hold it
+    (another Kodi show with the same best id must compare equal); when that
+    show cannot be read, the answer is ITEM_FAILED, as for a failed lookup."""
     if kodi_id not in cache:
         status, other = lookup_item(media_type, kodi_id)
-        if other is not None and media_type is SEASON:
-            context = show_contexts.get(int(other.get("tvshowid") or -1))
-            other["show_tmdb_id"] = context.tmdb if context is not None else None
-        elif other is not None and media_type is EPISODE:
+        if other is not None and media_type in (SEASON, EPISODE):
             try:
                 context = context_for(tracker, show_contexts, int(other.get("tvshowid") or -1))
             except KodiQueryError:
-                log.debug("Holder episode's show could not be read",
+                log.debug("Holder's show could not be read",
                           event="scan.holder_show_failed", kodi_id=kodi_id,
-                          tvshowid=other.get("tvshowid"))
+                          media_type=media_type.name, tvshowid=other.get("tvshowid"))
                 context = None
             if context is None:
                 status, other = ITEM_FAILED, None
+            elif media_type is SEASON:
+                other["show_tmdb_id"] = context.tmdb or None
             else:
                 other["show_key"] = context.show_key
         cache[kodi_id] = (status, other)
