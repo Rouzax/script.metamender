@@ -8,17 +8,19 @@ Run from the repository root:
 Writes icon.png (512x512, full colour) and the textures under
 resources/skins/Default/media/metamender/, then the docs art: the wordmark
 (icon, a light "Meta" and a heavy amber "Mender") for dark and for light
-backgrounds, the docs banner and the GitHub social preview, under
-docs/assets/, with the landing page's copies under site/images/, and the
-add-on's fanart.jpg, and the QR code of the manual's address that the settings'
-"Manual and help" window shows (manual-qr.png, next to the textures). The textures are white on
+backgrounds under docs/assets/, with the landing page's copies under
+site/images/, and the QR code of the manual's address that the settings'
+"Manual and help" window shows (manual-qr.png, next to the textures). The
+promotional art (fanart.jpg, the docs banner, the GitHub social preview and
+the before-and-after animation) comes from promo.py; see there for what it
+downloads and needs. The textures are white on
 transparent so the window XML tints each one with colordiffuse; the nine-slice
 ones (panel, frame, button, row) are 64x64 with their rounding inside a 20px
 border. Also writes docs/art/preview-small.png, the icon at Kodi toast sizes,
 for checking that it still reads when small (not committed).
 
 Needs rsvg-convert (librsvg), Pillow and segno (pinned: segno==1.6.1, pure Python;
-for the QR code only). This folder is under docs/, which the
+for the QR code only), plus what promo.py needs. This folder is under docs/, which the
 release zip check refuses, so none of it ships with the add-on.
 """
 from __future__ import annotations
@@ -48,7 +50,6 @@ LIGHT_TEXT = "#F1F3F5"
 # written out, and tests/test_help_window.py checks the two agree.
 MANUAL_URL = "https://rouzax.github.io/script.metamender/docs/"
 
-TAGLINE = "No gaps. No stale scores. Age ratings you can trust."
 # Noto Sans Display carries both weights the wordmark contrasts; rsvg finds
 # it through fontconfig.
 WORDMARK_FONT = "Noto Sans Display"
@@ -245,49 +246,14 @@ def _render_trimmed(svg: str, out: str, width: int, pad: int = 8) -> None:
     image.save(out)
 
 
-def _backdrop_svg(width: int, height: int, tagline_y: int, tagline_size: int) -> str:
-    """Navy with the icon's faint pattern and an amber rule, the tagline
-    centred under where the wordmark goes."""
-    defs = ('<defs><radialGradient id="bg" cx="50%" cy="40%" r="80%">'
-            '<stop offset="0" stop-color="#262a33"/><stop offset="1" stop-color="{navy}"/>'
-            '</radialGradient></defs>').format(navy=NAVY)
-    # Fainter than on the icon: here it sits behind the lettering.
-    tiles = '<g opacity="0.5">{}</g>'.format("".join(
-        '<g transform="translate({} {})">{}</g>'.format(x, y, _pattern())
-        for x in range(0, width, 512) for y in range(0, height, 512)))
-    rule = '<rect x="0" y="{}" width="{}" height="6" fill="{}"/>'.format(height - 6, width, AMBER)
-    tagline = ('<text x="{x}" y="{y}" text-anchor="middle" font-family="{font}" '
-               'font-size="{size}" fill="{fill}">{text}</text>').format(
-                   x=width // 2, y=tagline_y, font=WORDMARK_FONT, size=tagline_size,
-                   fill="#A8AEB8", text=TAGLINE)
-    return _svg(width, height, defs + '<rect width="{}" height="{}" fill="url(#bg)"/>'.format(
-        width, height) + tiles + rule + tagline)
-
-
-def _poster(out: str, size: tuple[int, int], mark_width: int, mark_top: int,
-            tagline_y: int, tagline_size: int) -> None:
-    """A backdrop with the wordmark centred on it."""
-    width, height = size
-    _render(_backdrop_svg(width, height, tagline_y, tagline_size), out, width)
+def _wordmark_for_dark(width: int) -> Image.Image:
+    """The light-lettered wordmark at width, rendered large and scaled down
+    so its edges stay clean."""
     with tempfile.TemporaryDirectory() as tmp:
-        mark_path = os.path.join(tmp, "mark.png")
-        _render_trimmed(wordmark_svg(dark_text=False), mark_path, 2600, pad=0)
-        mark = Image.open(mark_path).convert("RGBA")
-    mark = mark.resize((mark_width, round(mark.height * mark_width / mark.width)),
-                       Image.Resampling.LANCZOS)
-    poster = Image.open(out).convert("RGBA")
-    poster.alpha_composite(mark, ((width - mark_width) // 2, mark_top))
-    poster.convert("RGB").save(out)
-
-
-def fanart() -> None:
-    """The add-on's fanart.jpg: the banner backdrop at 1920x1080, which Kodi
-    shows behind the add-on's information page."""
-    with tempfile.TemporaryDirectory() as tmp:
-        png = os.path.join(tmp, "fanart.png")
-        _poster(png, (1920, 1080), 1300, 380, 760, 54)
-        Image.open(png).convert("RGB").save(os.path.join(ROOT, "fanart.jpg"), "JPEG",
-                                            quality=90, optimize=True)
+        path = os.path.join(tmp, "mark.png")
+        _render_trimmed(wordmark_svg(dark_text=False), path, 2600, pad=0)
+        mark = Image.open(path).convert("RGBA")
+    return mark.resize((width, round(mark.height * width / mark.width)), Image.Resampling.LANCZOS)
 
 
 def docs_art() -> None:
@@ -297,8 +263,11 @@ def docs_art() -> None:
                     os.path.join(DOCS_ASSETS, "wordmark-on-dark.png"), 1300)
     _render_trimmed(wordmark_svg(dark_text=True),
                     os.path.join(DOCS_ASSETS, "wordmark-on-light.png"), 1300)
-    _poster(os.path.join(DOCS_ASSETS, "banner.png"), (1600, 400), 1000, 80, 330, 40)
-    _poster(os.path.join(DOCS_ASSETS, "social-preview.png"), (1280, 640), 980, 190, 470, 40)
+    # Imported here: tests load this file by path, where its folder is not on
+    # sys.path, and only the full build needs promo's fonts and ffmpeg.
+    import promo
+
+    promo.build(ROOT, os.path.join(ROOT, "_temp", "art-tmdb"), _wordmark_for_dark)
     for name in ("wordmark-on-dark.png", "social-preview.png"):
         shutil.copyfile(os.path.join(DOCS_ASSETS, name), os.path.join(SITE_IMAGES, name))
     shutil.copyfile(os.path.join(ROOT, "icon.png"), os.path.join(SITE_IMAGES, "icon.png"))
@@ -321,7 +290,6 @@ def main() -> None:
     manual_qr(os.path.join(MEDIA, "manual-qr.png"))
     preview_small(icon_path, os.path.join(ART, "preview-small.png"))
     docs_art()
-    fanart()
 
 
 if __name__ == "__main__":
