@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import sys
 from typing import TYPE_CHECKING, Any, Dict, Generator
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -64,6 +64,12 @@ def _make_xbmcgui_stub() -> MagicMock:
     dialog_mock = MagicMock()
     dialog_mock.notification = MagicMock()
     stub.Dialog = MagicMock(return_value=dialog_mock)
+    # Names tests monkeypatch are set here, not created on first access:
+    # pytest 9.2 undoes a monkeypatch of a name the stub did not hold by
+    # deleting it, and a mock answers a deleted name with AttributeError for
+    # every later test.
+    stub.Window = MagicMock()
+    stub.DialogProgressBG = MagicMock()
     return stub
 
 
@@ -237,11 +243,18 @@ def set_kodi_shows(ids: Any, title: str = "Test Show", premiered: str = "") -> N
 
 
 @pytest.fixture
-def kodi_shows() -> Generator[KodiShows, None, None]:
+def kodi_shows(monkeypatch: pytest.MonkeyPatch) -> KodiShows:
     """Kodi lists show 10 ("Test Show", no ids) unless the test sets other
-    shows (set_kodi_shows), and no episode dates."""
+    shows (set_kodi_shows), and no episode dates.
+
+    The fakes go on monkeypatch's undo stack, not a ``patch`` context: a test
+    that monkeypatches the same names on top is then undone first. With two
+    separate undo mechanisms the outer one restores the fake, which then
+    answers every later test on the worker."""
+    from resources.lib.data import kodi
+
     KODI_SHOWS.set({10: ""})
     KODI_SHOWS.calls = []
-    with patch("resources.lib.data.kodi.get_show_ids", side_effect=KODI_SHOWS), \
-            patch("resources.lib.data.kodi.newest_episode_dates", return_value={}):
-        yield KODI_SHOWS
+    monkeypatch.setattr(kodi, "get_show_ids", MagicMock(side_effect=KODI_SHOWS))
+    monkeypatch.setattr(kodi, "newest_episode_dates", MagicMock(return_value={}))
+    return KODI_SHOWS
