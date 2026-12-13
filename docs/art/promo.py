@@ -319,26 +319,28 @@ def _ease(t: float) -> float:
     return t * t * (3 - 2 * t)
 
 
-def animation(images: dict[str, str], fonts: Fonts, wordmark: Callable[[int], Image.Image],
-              frames_dir: str, fps: int) -> int:
-    """Write the frames of the repair at 1280x640: the grey card alone, an
-    amber seam sweeping across it that leaves the mended card behind, the old
-    values fading in, then back to the start for the loop. Returns the index
-    of a frame showing the mended card, the still for players that do not
-    play the video."""
-    w, h = 1280, 640
-    scale = 0.66
+ANIMATION_SIZE = (1100, 640)
+
+
+def animation(images: dict[str, str], fonts: Fonts, frames_dir: str, fps: int) -> int:
+    """Write the frames of the repair: the grey card alone, an amber seam
+    sweeping across it that leaves the mended card behind, the old values
+    fading in, then back to the start for the loop. Only the card fills the
+    frame: the README and the landing page put it under their own heading,
+    and it has to stay readable on a phone. Returns the index of a frame
+    showing the mended card, the still for players that do not play the
+    video."""
+    w, h = ANIMATION_SIZE
+    scale = 1.0
     before = card(images, fonts, scale, after=False, height=500)
     plain = card(images, fonts, scale, after=True, was=False, height=500)
     mended = card(images, fonts, scale, after=True)
     cw, ch = mended.size
-    pos = (w - cw - 70, 230)
-    blur = 20
+    pos = ((w - cw) // 2, 96)
+    blur = 24
     glow = _glow(mended, blur)
 
     head = backdrop(images, (w, h), 0.76)
-    _heading(head, fonts, wordmark(440), 60, 46, 30, 0.8)
-    _rule(head)
     head.alpha_composite(_shadow(mended, blur), (pos[0] - blur * 2, pos[1] - blur * 2 + blur // 2))
 
     hold_before, sweep, settle, hold_after, back = 1.0, 1.8, 0.6, 2.6, 0.5
@@ -382,9 +384,9 @@ def animation(images: dict[str, str], fonts: Fonts, wordmark: Callable[[int], Im
 
         grey = phase == "before" or (phase == "sweep" and p < 0.5) or (phase == "back" and p > 0.5)
         if grey:
-            _label(frame, fonts, pos[0], pos[1] - 12, "As the scraper left it", GREY, 18)
+            _label(frame, fonts, pos[0], pos[1] - 18, "As the scraper left it", GREY, 28)
         else:
-            _label(frame, fonts, pos[0], pos[1] - 12, "After MetaMender", AMBER, 18)
+            _label(frame, fonts, pos[0], pos[1] - 18, "After MetaMender", AMBER, 28)
         frame.convert("RGB").save(os.path.join(frames_dir, "f%04d.png" % i))
     return int((total - back - 0.5) * fps)
 
@@ -413,7 +415,7 @@ def build(root: str, cache: str, wordmark: Callable[[int], Image.Image]) -> None
 
     fps = 25
     with tempfile.TemporaryDirectory() as frames:
-        still = animation(images, fonts, wordmark, frames, fps)
+        still = animation(images, fonts, frames, fps)
         pattern = os.path.join(frames, "f%04d.png")
         _ffmpeg("-framerate", str(fps), "-i", pattern, "-c:v", "libx264", "-pix_fmt", "yuv420p",
                 "-crf", "20", "-movflags", "+faststart", os.path.join(site, "before-after.mp4"))
