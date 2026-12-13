@@ -124,8 +124,6 @@ def update_patched(monkeypatch: pytest.MonkeyPatch):
     acquire = MagicMock(return_value=True)
     release = MagicMock()
     load_libraries = MagicMock(return_value=LibraryConfig([_MOVIES]))
-    build_show_id_map = MagicMock(return_value={7: "555"})
-    tracker.get_show_id_map = build_show_id_map
     load_settings = MagicMock(return_value={"tmdb_api_key": "key", "rate_limit": 0.0})
 
     monkeypatch.setattr(actions, "TrackerDB", tracker_cls)
@@ -151,7 +149,7 @@ def update_patched(monkeypatch: pytest.MonkeyPatch):
         "open_setup": open_setup,
         "tracker": tracker, "notify": notify, "run_scan": run_scan,
         "get_item_by_id": get_item_by_id, "acquire": acquire, "release": release,
-        "build_show_id_map": build_show_id_map, "load_libraries": load_libraries,
+        "load_libraries": load_libraries,
         "tracker_cls": tracker_cls,
     }
 
@@ -193,15 +191,16 @@ def test_update_now_locked_skips(update_patched):
     update_patched["release"].assert_not_called()
 
 
-def test_update_now_episode_builds_show_id_map(update_patched):
-    update_patched["get_item_by_id"].return_value = {
-        "title": "Pilot", "episodeid": 5, "showtitle": "Some Show",
+def test_update_now_episode_leaves_the_show_ids_to_the_scan(update_patched):
+    episode = {
+        "title": "Pilot", "episodeid": 5, "tvshowid": 3, "showtitle": "Some Show",
         "file": "smb://nas/Movies/Some Show/s01e01.mkv",
     }
+    update_patched["get_item_by_id"].return_value = episode
     actions.update_now("episode", "5")
-    update_patched["build_show_id_map"].assert_called_once()
     _, kwargs = update_patched["run_scan"].call_args
-    assert kwargs["show_id_map"] == {7: "555"}
+    assert "show_id_map" not in kwargs
+    assert kwargs["items"] == [episode]
     assert kwargs["reset"] is True
 
 

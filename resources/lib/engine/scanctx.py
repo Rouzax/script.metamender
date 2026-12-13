@@ -23,6 +23,7 @@ from resources.lib.engine.certchain import (
 )
 from resources.lib.engine.chain import TRANSIENT
 from resources.lib.engine.protect import fingerprint, is_blank
+from resources.lib.engine.showkeys import ShowContext
 from resources.lib.providers import tmdb
 from resources.lib.utils import (
     ApiKeyError,
@@ -231,6 +232,9 @@ class _ScanCtx:
     pacer: _Pacer
     tmdb_api_key: str
     enabled_fields: frozenset[str]
+    # Show Kodi id -> its TMDB / TheTVDB id, derived from show_contexts on
+    # season and episode passes, so the fetches use the ids the episode
+    # keys were built from.
     show_id_map: dict[int, str]
     show_tvdb_map: dict[int, str]
     # Kodi ids of the shows whose id lookups have answered (see
@@ -283,6 +287,9 @@ class _ScanCtx:
     # Kodi's movie set information folder (kodi.movie_set_folder), read once
     # per set pass; "" when unset, unreadable, or not a set pass.
     set_folder: str = ""
+    # Show Kodi id -> its ShowContext (engine/showkeys.py) on season and
+    # episode passes; a holder's show is added when first met.
+    show_contexts: dict[int, ShowContext] = field(default_factory=dict)
 
 
 def _get_season_data(

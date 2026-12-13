@@ -49,7 +49,7 @@ from resources.lib.engine.scanctx import LANGUAGE_FIELDS, _Pacer, _ScanCtx
 from resources.lib.service import artchoice, details
 from resources.lib.service.artchoice import Opened
 from resources.lib.utils import FanartAuthError, TransientProviderError
-from tests.conftest import one_library
+from tests.conftest import one_library, set_kodi_shows
 from tests.test_scan import (  # noqa: F401 (autouse fixture)
     _count,
     _fs,
@@ -79,6 +79,12 @@ _DUTCH = {"sources": [], "default_language": "nl-NL", "fallback_language": "en-U
 _DUTCH_ONLY = {"sources": [], "default_language": "nl-NL", "fallback_language": ""}
 FANART_EN = "https://assets.fanart.tv/fanart/movies/1/movieposter/en.jpg"
 BETTER_EN = "https://image.tmdb.org/t/p/original/better_en.jpg"
+
+
+@pytest.fixture(autouse=True)
+def _listed_shows(kodi_shows):
+    """Kodi's show listing for the season and episode passes."""
+    yield kodi_shows
 
 
 @pytest.fixture(autouse=True)
@@ -135,9 +141,10 @@ def _make_due(tracker):
 
 
 def _scan_episodes(tracker, fields, items, **kwargs):
+    set_kodi_shows({10: "55555"})
     return run_scan(
         EPISODE, tracker, _libs(frozenset(fields)), "k", _make_settings(),
-        items=items, show_id_map={10: "55555"}, **kwargs,
+        items=items, **kwargs,
     )
 
 
@@ -297,13 +304,14 @@ def test_nfo_item_own_thumb_still_refreshed(mock_season, mock_update, tmp_path, 
 
 def test_restore_original_puts_frame_grab_back(tmp_path, kodi_stubs):
     item = _episode(FRAME_GRAB)
-    identity = compute_identity(item, EPISODE)
     tracker = _make_tracker(tmp_path)
     _register_show(tracker)
     with patch("resources.lib.data.kodi.update_item", return_value=True), \
          patch("resources.lib.providers.tmdb.fetch_season",
                return_value=[_tmdb_episode_data(thumb=STILL)]):
         _scan_episodes(tracker, {"thumb"}, [item])
+    # The scan gave the item its show key.
+    identity = compute_identity(item, EPISODE)
 
     wrapped = "image://https%3a%2f%2fimage.tmdb.org%2ft%2fp%2foriginal%2fstill.jpg/"
     now = kodi.flatten_art(dict(item, art={"thumb": wrapped}), EPISODE)
@@ -775,9 +783,10 @@ def _season(number=1, poster="", **overrides):
 
 
 def _scan_seasons(tracker, items, libs=None, settings=None, **kwargs):
+    set_kodi_shows({10: "55555"})
     return run_scan(SEASON, tracker, libs or _libs(frozenset({"poster"})), "k",
                     settings or _make_settings(), items=items,
-                    show_id_map={10: "55555"}, **kwargs)
+                     **kwargs)
 
 
 def _season_fs(tracker, number):
@@ -972,8 +981,9 @@ def test_season_listing_new_only_skips_known_seasons(
 
     with patch("resources.lib.data.kodi.get_seasons_for_scan",
                return_value=[_season(1), _season(2)]) as listing:
+        set_kodi_shows({10: "55555"})
         run_scan(SEASON, tracker, _libs(frozenset({"poster"})), "k", _make_settings(),
-                 show_id_map={10: "55555"}, new_only=True)
+                  new_only=True)
     tracker.close()
 
     assert listing.call_args.args == ({10: "55555"},)
@@ -1005,8 +1015,9 @@ def test_season_listing_new_only_drops_excluded_seasons_before_the_loop(
     with patch("resources.lib.data.kodi.get_seasons_for_scan",
                return_value=[*kid_seasons, _season(1)]), \
             patch.object(TrackerDB, "update_last_seen") as stamp:
+        set_kodi_shows({10: "55555", 20: "66666"})
         stats = run_scan(SEASON, tracker, LibraryConfig([main, kids]), "k",
-                         _make_settings(), show_id_map={10: "55555", 20: "66666"},
+                         _make_settings(),
                          new_only=True)
     tracker.close()
 
@@ -1066,9 +1077,10 @@ def test_season_of_a_show_listed_twice_for_one_folder_is_a_duplicate(
     tracker.commit()
 
     with patch("resources.lib.engine.scan.lookup_item") as lookup:
+        set_kodi_shows({10: "55555", 11: "55555"})
         stats = run_scan(SEASON, tracker, _libs(frozenset({"poster"})), "k",
                          _make_settings(), items=[dict(first), dict(second)],
-                         show_id_map={10: "55555", 11: "55555"})
+                         )
     rows = dict(tracker._conn.execute(
         "SELECT identity, kodi_id FROM items WHERE media_type = 'season'"))
     tracker.close()
@@ -1095,9 +1107,10 @@ def test_seasons_of_two_copies_of_a_show_both_written(
     with patch("resources.lib.engine.scan.lookup_item",
                side_effect=lambda mt, i: (kodi.ITEM_FOUND, dict(holder))):
         for _ in range(2):  # the second cycle meets both rows again
+            set_kodi_shows({10: "55555", 11: "55555"})
             run_scan(SEASON, tracker, _libs(frozenset({"poster"})), "k", _make_settings(),
                      items=[dict(first), dict(second)],
-                     show_id_map={10: "55555", 11: "55555"})
+                     )
             tracker.start_new_cycle()
     rows = sorted(r[0] for r in tracker._conn.execute(
         "SELECT identity FROM items WHERE media_type = 'season'"))

@@ -183,7 +183,6 @@ def test_daemon_skips_the_remaining_passes_after_a_stop(kodi_stubs, window):
     stats, run, tracker = _run_daemon_scan(window, scan_pass)
     assert passes == [MOVIE]
     assert not {TVSHOW, SEASON, EPISODE} & set(passes)
-    tracker.get_show_id_map.assert_not_called()
     assert list(stats) == ["movie"]
     assert stopscan.user_stopped(stats.values())
 

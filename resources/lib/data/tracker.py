@@ -471,8 +471,8 @@ class TrackerDB:
         return old
 
     def rename_show_episodes(self, old_title: str, new_title: str) -> int | None:
-        """Re-key a show's episode rows after the show's title changed (a
-        scan wrote a new one, or the details window restored the original).
+        """Re-key a show's episode rows after the details window restored a
+        show's original title.
 
         An episode is keyed "<show title> SxxEyy" (with "|<file>" for a
         duplicate), so a new show title would otherwise orphan every episode

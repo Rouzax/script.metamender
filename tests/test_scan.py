@@ -22,7 +22,7 @@ from resources.lib.engine.scan import (
     _plan_writes,
     run_scan,
 )
-from tests.conftest import one_library
+from tests.conftest import one_library, set_kodi_shows
 
 
 # Every scan module logs through its own "scan" logger; one mock stands in for
@@ -37,6 +37,12 @@ def _scan_log():
         for module in _SCAN_LOG_MODULES:
             stack.enter_context(patch("resources.lib.engine.%s.log" % module, mock_log))
         yield mock_log
+
+
+@pytest.fixture(autouse=True)
+def _listed_shows(kodi_shows):
+    """Kodi's show listing for the season and episode passes."""
+    yield kodi_shows
 
 
 @pytest.fixture(autouse=True)
@@ -209,6 +215,11 @@ def _make_episode_item(
         "writer": [],
         "runtime": 0,
     }
+
+
+def _ep_key(item, show_key="tmdb:55555"):
+    """The identity the scan gives an episode of the show keyed ``show_key``."""
+    return compute_identity(dict(item, show_key=show_key), EPISODE)
 
 
 def _tmdb_movie_response(**overrides):
@@ -1004,10 +1015,10 @@ class TestRunScanEpisodes:
 
         tracker = _make_tracker(tmp_path)
         show_map = {10: "55555"}
+        set_kodi_shows(show_map)
         stats = run_scan(
             EPISODE, tracker, _libs(frozenset({"rating", "plot", "title"})),
             "fake_key", _make_settings(),
-            show_id_map=show_map,
         )
         tracker.close()
 
@@ -1035,10 +1046,10 @@ class TestRunScanEpisodes:
 
         tracker = _make_tracker(tmp_path)
         show_map = {10: "55555"}
+        set_kodi_shows(show_map)
         run_scan(
             EPISODE, tracker, _libs(frozenset({"rating", "plot", "title"})),
             "fake_key", _make_settings(),
-            show_id_map=show_map,
         )
         tracker.close()
 
@@ -1059,17 +1070,17 @@ class TestRunScanEpisodes:
 
         tracker = _make_tracker(tmp_path)
         show_map = {10: "55555"}
+        set_kodi_shows(show_map)
         stats = run_scan(
             EPISODE, tracker, _libs(frozenset({"rating"})),
             "fake_key", _make_settings(),
-            show_id_map=show_map,
         )
 
-        item = tracker.get_item("episode", "Test Show S01E01")
+        item = tracker.get_item("episode", "tmdb:55555/S01E01")
         assert item is not None
         # Per-field model: the rating field still records the sample (clean,
         # the episode simply was not in the fetched season data).
-        field = tracker.get_field_status("episode", "Test Show S01E01", "rating")
+        field = tracker.get_field_status("episode", "tmdb:55555/S01E01", "rating")
         assert field is not None
         assert field["fetch_count"] == 1
         assert stats["updated"] == 0
@@ -1089,10 +1100,10 @@ class TestRunScanEpisodes:
         mock_get_all.return_value = [ep]
 
         tracker = _make_tracker(tmp_path)
+        set_kodi_shows({10: "55555"})
         stats = run_scan(
             EPISODE, tracker, _libs(frozenset({"rating"})),
             "fake_key", _make_settings(),
-            show_id_map={10: "55555"},
         )
 
         assert stats["processed"] == 1
@@ -1100,7 +1111,7 @@ class TestRunScanEpisodes:
 
         # The item is upserted (it has a tvdb id) but no attempt was recorded
         # and it is not exhausted.
-        item = tracker.get_item("episode", "Test Show S01E01")
+        item = tracker.get_item("episode", "tmdb:55555/S01E01")
         assert item is not None
         assert item["attempt_count"] == 0
         assert item["status"] != "exhausted"
@@ -1124,10 +1135,10 @@ class TestRunScanEpisodes:
 
         tracker = _make_tracker(tmp_path)
         show_map = {10: "55555"}
+        set_kodi_shows(show_map)
         stats = run_scan(
             EPISODE, tracker, _libs(frozenset({"rating"})),
             "fake_key", _make_settings(),
-            show_id_map=show_map,
         )
 
         assert stats["errors"] == 0
@@ -1201,17 +1212,18 @@ class TestRunScanApiKeyError:
 
         mock_movie.side_effect = ApiKeyError("tmdb")
         mock_season.side_effect = ApiKeyError("tmdb")
+        set_kodi_shows({10: "55555"})
         cases = (
-            (MOVIE, [_make_movie_item()], {}),
-            (EPISODE, [_make_episode_item()], {"show_id_map": {10: "55555"}}),
+            (MOVIE, [_make_movie_item()]),
+            (EPISODE, [_make_episode_item()]),
         )
-        for media_type, items, extra in cases:
+        for media_type, items in cases:
             (tmp_path / media_type.name).mkdir()
             tracker = _make_tracker(tmp_path / media_type.name)
             with _scan_log() as mock_log, pytest.raises(ApiKeyError):
                 run_scan(
                     media_type, tracker, _libs(frozenset({"plot"})), "bad_key", _make_settings(),
-                    items=items, **extra,
+                    items=items,
                 )
             tracker.close()
         assert mock_season.called
@@ -1971,13 +1983,13 @@ class TestEpisodeTransientDoesNotAdvanceClock:
         mock_update.return_value = True
 
         tracker = _make_tracker(tmp_path)
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"rating", "plot", "title"})),
             "fake_key", _make_settings(),
-            show_id_map={10: "55555"},
         )
         fs_map = tracker.get_field_status_map(
-            "episode", compute_identity(_make_episode_item(), EPISODE)
+            "episode", _ep_key(_make_episode_item())
         )
         tracker.close()
 
@@ -2298,9 +2310,10 @@ class TestEpisodeShowLookup:
         mock_get_all.return_value = [item]
 
         tracker = _make_tracker(tmp_path)
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"plot", "title"})),
-            "fake_key", _make_settings(), show_id_map={10: "55555"},
+            "fake_key", _make_settings(),
         )
         fs_map = tracker.get_field_status_map("episode", compute_identity(item, EPISODE))
         tracker.close()
@@ -2319,9 +2332,10 @@ class TestEpisodeShowLookup:
         mock_get_all.return_value = [item]
 
         tracker = _make_tracker(tmp_path)
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"plot", "title"})),
-            "fake_key", _make_settings(), show_id_map={10: "55555"},
+            "fake_key", _make_settings(),
         )
         fs_map = tracker.get_field_status_map("episode", compute_identity(item, EPISODE))
         tracker.close()
@@ -2341,9 +2355,10 @@ class TestEpisodeShowLookup:
         mock_season.return_value = [_tmdb_episode_data()]
 
         tracker = _make_tracker(tmp_path)
+        set_kodi_shows({1: "2316", 2: "2996"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"plot", "title"})),
-            "fake_key", _make_settings(), show_id_map={1: "2316", 2: "2996"},
+            "fake_key", _make_settings(),
         )
         tracker.close()
 
@@ -2382,7 +2397,10 @@ def _tvdb_episode(title="", ep_id="888"):
 
 
 def _register_show(tracker, tvdb_id="777", tmdb_id="55555"):
+    """Show 10's row as this cycle's show pass left it: its recorded ids
+    fill what Kodi's listing lacks (engine/showkeys.py)."""
     tracker.upsert_item("tvshow", "show-10", kodi_id=10, tmdb_id=tmdb_id, tvdb_id=tvdb_id)
+    tracker.update_last_seen("tvshow", "show-10", date.today().isoformat())
     tracker.commit()
 
 
@@ -2434,9 +2452,10 @@ class TestTextChain:
         tracker = _make_tracker(tmp_path)
         _register_show(tracker)
 
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"title"}), _nl_source_config()),
-            "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+            "k", _make_settings(), items=[item],
             breaker=_tripped_breaker("tvdb"),
         )
         fs_map = _fs(tracker, EPISODE, item)
@@ -2506,9 +2525,10 @@ class TestTextChain:
         tracker = _make_tracker(tmp_path)
         _register_show(tracker)
 
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"title"}), _nl_source_config()),
-            "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+            "k", _make_settings(), items=[item],
         )
         fs_map = _fs(tracker, EPISODE, item)
         tracker.close()
@@ -2533,9 +2553,10 @@ class TestTextChain:
         tracker = _make_tracker(tmp_path)
         _register_show(tracker)
 
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"title"}), _nl_source_config(), settings),
-            "k", settings, items=[item], show_id_map={10: "55555"},
+            "k", settings, items=[item],
         )
         fs_map = _fs(tracker, EPISODE, item)
         tracker.close()
@@ -2560,9 +2581,10 @@ class TestTextChain:
         tracker = _make_tracker(tmp_path)
         _register_show(tracker)
 
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"title"}), config),
-            "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+            "k", _make_settings(), items=[item],
         )
         tracker.close()
 
@@ -2708,9 +2730,10 @@ class TestRatingsVerdict:
 
         tracker = _make_tracker(tmp_path)
         with patch("resources.lib.providers.imdb_ratings.lookup") as mock_lookup:
+            set_kodi_shows({10: "55555"})
             run_scan(
                 EPISODE, tracker, _libs(frozenset({"rating", "plot", "title"}), settings=settings),
-                "k", settings, items=[item], show_id_map={10: "55555"},
+                "k", settings, items=[item],
             )
         fs_map = _fs(tracker, EPISODE, item)
         tracker.close()
@@ -2781,9 +2804,10 @@ class TestRatingsVerdict:
             "resources.lib.providers.tmdb.fetch_episode_external_ids",
             side_effect=TransientProviderError("http 503"),
         ):
+            set_kodi_shows({10: "55555"})
             run_scan(
                 EPISODE, tracker, _libs(frozenset({"rating", "plot"})),
-                "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+                "k", _make_settings(), items=[item],
             )
         fs_map = _fs(tracker, EPISODE, item)
         tracker.close()
@@ -2834,9 +2858,10 @@ class TestTextChainIds:
         tracker = _make_tracker(tmp_path)
         _register_show(tracker)
 
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"title"})),
-            "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+            "k", _make_settings(), items=[item],
         )
         fs_map = _fs(tracker, EPISODE, item)
         tracker.close()
@@ -2858,9 +2883,10 @@ class TestTextChainIds:
         # The show's lookups answered and found no TVDB id.
         _register_checked_show(tracker, tvdb_id=None, tmdb_id="55555")
 
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"title"})),
-            "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+            "k", _make_settings(), items=[item],
         )
         fs_map = _fs(tracker, EPISODE, item)
         tracker.close()
@@ -2916,9 +2942,10 @@ class TestTextChainIds:
         tracker = _make_tracker(tmp_path)
         _register_show(tracker)
 
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"title"}), settings=settings),
-            "k", settings, items=[first, second], show_id_map={10: "55555"},
+            "k", settings, items=[first, second],
         )
         tracker.close()
 
@@ -2952,6 +2979,7 @@ def _register_checked_show(tracker, tvdb_id="80767", tmdb_id=None, checked=True)
         "tvshow", "show-10", kodi_id=10, tmdb_id=tmdb_id, tvdb_id=tvdb_id,
         ids_checked=date.today().isoformat() if checked else None,
     )
+    tracker.update_last_seen("tvshow", "show-10", date.today().isoformat())
     tracker.commit()
 
 
@@ -3054,9 +3082,10 @@ class TestUnknownIds:
         tracker = _make_tracker(tmp_path)
         _register_checked_show(tracker)
 
+        set_kodi_shows({10: ""})
         stats = run_scan(
             EPISODE, tracker, _libs(frozenset({"title"}), _nl_source_config()),
-            "k", _make_settings(), items=[listed, unlisted], show_id_map={},
+            "k", _make_settings(), items=[listed, unlisted],
         )
         listed_row = _row(tracker, EPISODE, listed)
         unlisted_row = _row(tracker, EPISODE, unlisted)
@@ -3088,9 +3117,10 @@ class TestUnknownIds:
         tracker = _make_tracker(tmp_path)
         _register_show(tracker)
 
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"title"})),
-            "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+            "k", _make_settings(), items=[item],
         )
         row = _row(tracker, EPISODE, item)
         tracker.close()
@@ -3141,10 +3171,11 @@ class TestUnknownIds:
         tracker = _make_tracker(tmp_path)
         _register_show(tracker)
 
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker,
             _libs(frozenset({"title", "plot"}) | _DETAILS, settings={"text_source_order": 0}),
-            "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+            "k", _make_settings(), items=[item],
         )
         fs_map = _fs(tracker, EPISODE, item)
         row = _row(tracker, EPISODE, item)
@@ -3206,9 +3237,10 @@ class TestIdResolutionOrder:
         tracker = _make_tracker(tmp_path)
         _register_checked_show(tracker)
 
+        set_kodi_shows({10: ""})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"title"}) | _DETAILS, _nl_source_config()),
-            "k", _make_settings(), items=[item], show_id_map={},
+            "k", _make_settings(), items=[item],
         )
         fs_map = _fs(tracker, EPISODE, item)
         tracker.close()
@@ -3230,10 +3262,11 @@ class TestIdResolutionOrder:
         tracker = _make_tracker(tmp_path)
         _register_checked_show(tracker, checked=False)
 
+        set_kodi_shows({10: ""})
         run_scan(
             EPISODE, tracker,
             _libs(frozenset({"title"}) | _DETAILS, _nl_source_config(), {"text_source_order": 0}),
-            "k", dict(_make_settings(), text_source_order=0), items=[item], show_id_map={},
+            "k", dict(_make_settings(), text_source_order=0), items=[item],
         )
         fs_map = _fs(tracker, EPISODE, item)
         tracker.close()
@@ -3253,9 +3286,10 @@ class TestIdResolutionOrder:
         tracker = _make_tracker(tmp_path)
         _register_checked_show(tracker, tvdb_id=None, tmdb_id="55555", checked=False)
 
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"title"})),
-            "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+            "k", _make_settings(), items=[item],
         )
         fs_map = _fs(tracker, EPISODE, item)
         tracker.close()
@@ -3317,14 +3351,15 @@ class TestCrossReferenceRecheck:
         tracker = _make_tracker(tmp_path)
         _register_show(tracker)
         tracker.upsert_item(
-            "episode", compute_identity(item, EPISODE), kodi_id=100,
+            "episode", _ep_key(item), kodi_id=100,
             ids_checked=_today_minus(age_days),
         )
         tracker.commit()
 
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(_DETAILS),
-            "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+            "k", _make_settings(), items=[item],
         )
         fs_map = _fs(tracker, EPISODE, item)
         row = _row(tracker, EPISODE, item)
@@ -3348,9 +3383,10 @@ class TestCrossReferenceRecheck:
         _register_show(tracker)
         for _ in range(2):
             tracker.start_new_cycle()
+            set_kodi_shows({10: "55555"})
             run_scan(
                 EPISODE, tracker, _libs(_DETAILS),
-                "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+                "k", _make_settings(), items=[item],
                 reset=True,
             )
         tracker.close()
@@ -3426,9 +3462,10 @@ class TestDeferredLookupsNotRecorded:
         tracker = _make_tracker(tmp_path)
         _register_checked_show(tracker, checked=False)
 
+        set_kodi_shows({10: ""})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"title"}) | _DETAILS, _nl_source_config()),
-            "k", _make_settings(), items=[item], show_id_map={},
+            "k", _make_settings(), items=[item],
         )
         after_first = _row(tracker, EPISODE, item)
         first_counts = _fs(tracker, EPISODE, item)
@@ -3436,9 +3473,10 @@ class TestDeferredLookupsNotRecorded:
         # The show resolves between the scans.
         _register_checked_show(tracker, tmdb_id="55555")
         tracker.start_new_cycle()
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"title"}) | _DETAILS, _nl_source_config()),
-            "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+            "k", _make_settings(), items=[item],
         )
         tracker.close()
 
@@ -3457,9 +3495,10 @@ class TestDeferredLookupsNotRecorded:
         tracker = _make_tracker(tmp_path)
         _register_checked_show(tracker, tvdb_id=None, tmdb_id="55555", checked=False)
 
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(_DETAILS),
-            "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+            "k", _make_settings(), items=[item],
         )
         row = _row(tracker, EPISODE, item)
         tracker.close()
@@ -3549,9 +3588,10 @@ class TestFoundEpisodeSeason:
 
         for _ in range(2):
             tracker.start_new_cycle()
+            set_kodi_shows({10: "55555"})
             run_scan(
                 EPISODE, tracker, _libs(frozenset({"title"})),
-                "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+                "k", _make_settings(), items=[item],
                 reset=True,
             )
         row = _row(tracker, EPISODE, item)
@@ -3575,9 +3615,10 @@ class TestFoundEpisodeSeason:
         }
         tracker = _make_tracker(tmp_path)
         _register_show(tracker)
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(_DETAILS),
-            "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+            "k", _make_settings(), items=[item],
         )
         fs_map = _fs(tracker, EPISODE, item)
         tracker.close()
@@ -3650,9 +3691,10 @@ class TestNfoProtection:
         item = _make_episode_item(title="De Eerste Aflevering")
         mock_season.return_value = [_tmdb_episode_data(title="Pilot")]
         tracker = _make_tracker(tmp_path)
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"title"})),
-            "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+            "k", _make_settings(), items=[item],
         )
         fs = _fs(tracker, EPISODE, item)
         tracker.close()
@@ -3846,9 +3888,10 @@ class TestNfoProtection:
                     "file": folder, "show_tmdb_id": "99999"}
             fields = frozenset({"poster"})
         tracker = _make_tracker(tmp_path)
+        set_kodi_shows({10: "99999"})
         stats = run_scan(
             media_type, tracker, one_library(fields, path=str(tmp_path) + os.sep),
-            "k", _make_settings(), items=[item], show_id_map={10: "99999"},
+            "k", _make_settings(), items=[item],
         )
         tracker.close()
 
@@ -4027,9 +4070,10 @@ class TestSourceFromWrittenValue:
         item = _make_episode_item()
         mock_season.return_value = [_tmdb_episode_data(firstaired="2025")]
         tracker = _make_tracker(tmp_path)
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(_DETAILS),
-            "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+            "k", _make_settings(), items=[item],
         )
         fs = _fs(tracker, EPISODE, item)
         tracker.close()
@@ -4838,9 +4882,10 @@ class TestUnmappedLanguage:
         with _scan_log() as mock_log:
             for _ in range(2):
                 tracker.start_new_cycle()
+                set_kodi_shows({10: "55555"})
                 run_scan(
                     EPISODE, tracker, _libs(frozenset({"title"}), config, settings),
-                    "k", settings, items=[first, second], show_id_map={10: "55555"},
+                    "k", settings, items=[first, second],
                     reset=True,
                 )
         tracker.close()
@@ -4885,9 +4930,10 @@ class TestPerItemOutcomeCounts:
         _register_checked_show(tracker)
 
         with _scan_log() as mock_log:
+            set_kodi_shows({10: ""})
             run_scan(
                 EPISODE, tracker, _libs(frozenset({"title"}), _nl_source_config()),
-                "k", _make_settings(), items=items, show_id_map={},
+                "k", _make_settings(), items=items,
             )
         tracker.close()
 
@@ -4911,10 +4957,10 @@ class TestPerItemOutcomeCounts:
         _register_show(tracker)
 
         with _scan_log() as mock_log:
+            set_kodi_shows({10: "55555"})
             run_scan(
                 EPISODE, tracker, _libs(frozenset({"title"})),
                 "k", _make_settings(), items=[_episode(100, {"tvdb": "888"})],
-                show_id_map={10: "55555"},
             )
         tracker.close()
 
@@ -5641,7 +5687,8 @@ class TestExcludedBeforeLookup:
         included library holds is not checked against that holder."""
         episode = _make_episode_item(showtitle="DuckTales")
         episode["file"] = "smb://server/kids/ducktales/S01E01.mkv"
-        identity = compute_identity(episode, EPISODE)
+        set_kodi_shows({10: "55555"})
+        identity = _ep_key(episode)
         tracker = _make_tracker(tmp_path)
         tracker.upsert_item("episode", identity, kodi_id=999)
         tracker.commit()
@@ -5666,7 +5713,8 @@ class TestExcludedBeforeLookup:
     ):
         episode = _make_episode_item(showtitle="DuckTales")
         episode["file"] = "smb://server/kids/ducktales/S01E01.mkv"
-        identity = compute_identity(episode, EPISODE)
+        set_kodi_shows({10: "55555"})
+        identity = _ep_key(episode)
         own = "{}|{}".format(identity, episode["file"])
         tracker = _make_tracker(tmp_path)
         tracker.upsert_item("episode", identity, kodi_id=999 if has_file_row else 100)
@@ -6456,50 +6504,37 @@ class TestMainTitles:
         assert _written(mock_update, "plot") == "P"
 
     @patch("resources.lib.data.kodi.update_item", return_value=True)
+    @patch("resources.lib.providers.tmdb.fetch_season", return_value=[])
     @patch("resources.lib.providers.tmdb.fetch_tvshow")
     def test_show_title_change_keeps_episode_rows(
-        self, mock_tmdb, mock_update, tmp_path, kodi_stubs
+        self, mock_tmdb, _season, mock_update, tmp_path, kodi_stubs
     ):
+        """Episode keys name the show's id, not its title: after the scan
+        writes a show title, the next episode pass finds the episode's row
+        (here still under the key a show title gave it) and keeps its lock."""
         item = _make_tvshow_item(title="Test Show")
         mock_tmdb.return_value = _tmdb_tvshow_response(title="Testserie")
+        episode = _make_episode_item(showtitle="Testserie")
         tracker = _make_tracker(tmp_path)
-        tracker.upsert_item("episode", "Test Show S01E01", kodi_id=100)
+        tracker.upsert_item("episode", "Test Show S01E01", kodi_id=100,
+                            source_path=episode["file"])
+        tracker.set_locked("episode", "Test Show S01E01", "plot", True)
         tracker.commit()
         run_scan(
             TVSHOW, tracker, _libs(frozenset({"main_title"})),
             "k", _make_settings(), items=[item],
         )
+        set_kodi_shows({10: "99999"}, title="Testserie")
+        run_scan(EPISODE, tracker, _libs(frozenset({"plot"})), "k", _make_settings(),
+                 items=[episode])
         names = [r[0] for r in tracker._conn.execute(
             "SELECT identity FROM items WHERE media_type = 'episode'")]
+        locked = tracker.locked_fields("episode", "tmdb:99999/S01E01")
         tracker.close()
 
         assert _written(mock_update, "title") == "Testserie"
-        assert names == ["Testserie S01E01"]
-
-    @patch("resources.lib.data.kodi.update_item", return_value=True)
-    @patch("resources.lib.providers.tmdb.fetch_tvshow")
-    def test_failed_episode_rekey_is_logged_and_the_title_kept(
-        self, mock_tmdb, mock_update, tmp_path, kodi_stubs
-    ):
-        item = _make_tvshow_item(title="Test Show")
-        mock_tmdb.return_value = _tmdb_tvshow_response(title="Testserie")
-        tracker = _make_tracker(tmp_path)
-        tracker.upsert_item("episode", "Test Show S01E01", kodi_id=100)
-        tracker.commit()
-        with patch.object(tracker, "rename_show_episodes", return_value=None), \
-                patch("resources.lib.engine.scan.log") as log:
-            run_scan(
-                TVSHOW, tracker, _libs(frozenset({"main_title"})),
-                "k", _make_settings(), items=[item],
-            )
-        reason = tracker.get_field_status(
-            "tvshow", compute_identity(item, TVSHOW), "title")["last_reason"]
-        tracker.close()
-
-        assert _written(mock_update, "title") == "Testserie"
-        assert reason == "updated"
-        events = [c.kwargs.get("event") for c in log.warning.call_args_list]
-        assert "scan.rekey_failed" in events
+        assert names == ["tmdb:99999/S01E01"]
+        assert locked == {"plot"}
 
 
 class TestKeepOriginalTitle:
@@ -6577,9 +6612,10 @@ class TestKeepOriginalTitle:
         mock_season.return_value = [_tmdb_episode_data(title="Pilot")]
         item = _make_episode_item(title="Episode 1")
         tracker = _make_tracker(tmp_path)
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, one_library(frozenset({"title"}), title_mode="original"),
-            "k", _make_settings(), items=[item], show_id_map={10: "55555"},
+            "k", _make_settings(), items=[item],
         )
         tracker.close()
 
@@ -7033,11 +7069,12 @@ class TestEpisodesWithoutUsableIds:
         tracker = _make_tracker(tmp_path)
         tracker.upsert_item("tvshow", "tmdb:55555", kodi_id=10, tmdb_id="55555",
                             ids_checked="2026-01-01")
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"plot"})),
-            "fake_key", _make_settings(), show_id_map={10: "55555"},
+            "fake_key", _make_settings(),
         )
-        row = tracker.get_item("episode", "Test Show S01E01")
+        row = tracker.get_item("episode", "tmdb:55555/S01E01")
         tracker.close()
         assert row["tmdb_id"] == "99999" and row["number_matched"] == 1
         written = [c for c in mock_update.call_args_list if c.kwargs.get("plot")]
@@ -7057,12 +7094,13 @@ class TestEpisodesWithoutUsableIds:
         tracker = _make_tracker(tmp_path)
         tracker.upsert_item("tvshow", "tmdb:55555", kodi_id=10, tmdb_id="55555",
                             ids_checked="2026-01-01")
+        set_kodi_shows({10: "55555"})
         run_scan(
             EPISODE, tracker, _libs(frozenset({"plot"})),
-            "fake_key", _make_settings(), show_id_map={10: "55555"},
+            "fake_key", _make_settings(),
         )
-        row = tracker.get_item("episode", "Test Show S01E01")
-        fs = tracker.get_field_status_map("episode", "Test Show S01E01")
+        row = tracker.get_item("episode", "tmdb:55555/S01E01")
+        fs = tracker.get_field_status_map("episode", "tmdb:55555/S01E01")
         tracker.close()
         assert row["ids_checked"] is None and row["tmdb_id"] is None
         assert not fs.get("plot", {}).get("fetch_count")
@@ -7108,13 +7146,14 @@ class TestUpdateNowReasksEmptyLookups:
         tracker = _make_tracker(tmp_path)
         tracker.upsert_item("tvshow", "tmdb:55555", kodi_id=10, tmdb_id="55555",
                             ids_checked="2026-01-01")
-        tracker.upsert_item("episode", "Test Show S01E01", tmdb_id="99999",
+        tracker.upsert_item("episode", "tmdb:55555/S01E01", tmdb_id="99999",
                             tmdb_season=1, number_matched=1, orig_title="Pilot",
                             orig_aired="2020-01-01", ids_checked=self._yesterday())
+        set_kodi_shows({10: "55555"})
         run_scan(EPISODE, tracker, _libs(frozenset({"plot"})),
-                 "k", _make_settings(), items=[ep], show_id_map={10: "55555"},
+                 "k", _make_settings(), items=[ep],
                  reset=True)
-        row = tracker.get_item("episode", "Test Show S01E01")
+        row = tracker.get_item("episode", "tmdb:55555/S01E01")
         tracker.close()
         assert (row["number_matched"], row["tmdb_id"]) == (0, None)
 
@@ -7345,8 +7384,8 @@ class TestFieldReasonsAndKeep:
         assert row["settings_fp"] == _fp("plot") and row["last_reason"] == "updated"
 
     def test_restored_show_title_keeps_its_episode_locks(self, tmp_path, kodi_stubs):
-        """Restoring a show's title renames every episode key; a locked
-        episode field must stay locked under the restored title."""
+        """A locked episode field stays locked after its show's title is
+        restored, under the episode's key from the show's id."""
         from resources.lib.service.details import restore_field
 
         tracker = _make_tracker(tmp_path)
@@ -7365,10 +7404,11 @@ class TestFieldReasonsAndKeep:
         with patch("resources.lib.providers.tmdb.fetch_season",
                    return_value=[_tmdb_episode_data()]), \
                 patch("resources.lib.data.kodi.update_item", return_value=True) as upd:
+            set_kodi_shows({10: "99999"}, title="Original Show")
             run_scan(EPISODE, tracker, _libs(frozenset({"plot"})),
-                     "k", _make_settings(), items=[episode], show_id_map={10: "55555"},
+                     "k", _make_settings(), items=[episode],
                      reset=True)
-        reason = tracker.get_field_status("episode", "Original Show S01E01", "plot")
+        reason = tracker.get_field_status("episode", "tmdb:99999/S01E01", "plot")
         tracker.close()
 
         assert _written(upd, "plot") is None
@@ -7708,7 +7748,7 @@ class TestDuplicateBeforeLookup:
         from resources.lib.engine.scan import _new_items
         tracker = _make_tracker(tmp_path)
         first = _make_episode_item()
-        tracker.upsert_item("episode", compute_identity(first, EPISODE), title="E1",
+        tracker.upsert_item("episode", _ep_key(first), title="E1",
                             kodi_id=20)
         tracker.commit()
         shared = "smb://server/tv/show/S01E01-E02.mkv"
@@ -7772,3 +7812,467 @@ class TestDuplicateBeforeLookup:
         tracker.close()
 
         assert stats["excluded"] == 1 and stats["duplicate"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Episode keys under the show's id, and a show's newest episode date
+# ---------------------------------------------------------------------------
+
+
+def _show_ep(episodeid, tvshowid, showtitle, file, season=1, episode=1):
+    item = _make_episode_item(showtitle=showtitle, season=season, episode=episode)
+    item.update(episodeid=episodeid, tvshowid=tvshowid,
+                file="smb://server/shows/" + file)
+    return item
+
+
+def _old_row(tracker, identity, item, kodi_id=None):
+    """An episode row as an older version left it: plot locked, sampled
+    once, with its file and Kodi id."""
+    tracker.upsert_item("episode", identity,
+                        kodi_id=item["episodeid"] if kodi_id is None else kodi_id,
+                        source_path=item["file"])
+    tracker.set_locked("episode", identity, "plot", True)
+    tracker.record_field_fetch("episode", identity, "plot", next_retry="2099-01-01")
+    tracker.commit()
+
+
+def _episode_rows(tracker):
+    return sorted(r[0] for r in tracker._conn.execute(
+        "SELECT identity FROM items WHERE media_type = 'episode'"))
+
+
+def _scan_listed(tracker, listed, fields=frozenset({"plot"}), libraries=None, **kwargs):
+    """A full episode pass over Kodi's listing ``listed``."""
+    with patch("resources.lib.data.kodi.get_all_items", return_value=listed), \
+            patch("resources.lib.providers.tmdb.fetch_season", return_value=[]), \
+            patch("resources.lib.data.kodi.update_item", return_value=True):
+        return run_scan(EPISODE, tracker, libraries or _libs(frozenset(fields)), "k",
+                        _make_settings(), **kwargs)
+
+
+def _scan_items(tracker, items, fields=frozenset({"plot"}), **kwargs):
+    with patch("resources.lib.providers.tmdb.fetch_season", return_value=[]), \
+            patch("resources.lib.data.kodi.update_item", return_value=True):
+        return run_scan(EPISODE, tracker, _libs(frozenset(fields)), "k",
+                        _make_settings(), items=items, **kwargs)
+
+
+class TestEpisodeShowKey:
+    def test_same_title_shows_get_their_own_rows(self, tmp_path, kodi_stubs, kodi_shows):
+        set_kodi_shows({1: "10", 2: "20"}, title="DuckTales")
+        listed = [_show_ep(11, 1, "DuckTales", "a.mkv"), _show_ep(21, 2, "DuckTales", "b.mkv")]
+        tracker = _make_tracker(tmp_path)
+        with patch("resources.lib.engine.scan.lookup_item") as lookup:
+            _scan_listed(tracker, listed)
+        rows = _episode_rows(tracker)
+        tracker.close()
+
+        assert rows == ["tmdb:10/S01E01", "tmdb:20/S01E01"]
+        lookup.assert_not_called()
+
+    def test_old_rows_convert_on_the_first_full_scan(self, tmp_path, kodi_stubs, kodi_shows):
+        set_kodi_shows({1: "10", 2: "20", 3: "30"})
+        a = _show_ep(11, 1, "DuckTales", "a.mkv")
+        b = _show_ep(21, 2, "DuckTales", "b.mkv")
+        f1 = _show_ep(31, 3, "Show", "f1.mkv", episode=2)
+        f2 = _show_ep(32, 3, "Show", "f2.mkv", episode=2)
+        tracker = _make_tracker(tmp_path)
+        _old_row(tracker, "DuckTales S01E01", a)
+        _old_row(tracker, "DuckTales S01E01|" + b["file"], b)
+        _old_row(tracker, "Show S01E02", f1)
+        _old_row(tracker, "Show S01E02|" + f2["file"], f2)
+
+        stats = _scan_listed(tracker, [a, b, f1, f2])
+        rows = _episode_rows(tracker)
+        kept = {r: (tracker.locked_fields("episode", r),
+                    tracker.get_field_status("episode", r, "plot")["fetch_count"])
+                for r in rows}
+        tracker.close()
+
+        assert rows == ["tmdb:10/S01E01", "tmdb:20/S01E01",
+                        "tmdb:30/S01E02", "tmdb:30/S01E02|" + f2["file"]]
+        assert all(v == ({"plot"}, 1) for v in kept.values())
+        assert stats["errors"] == 0
+
+    def test_update_now_keeps_a_duplicate_row_a_duplicate(self, tmp_path, kodi_stubs, kodi_shows):
+        """Update now sees one entry, so it cannot tell the old "|<file>" row
+        was only a same-title collision."""
+        set_kodi_shows({1: "10", 2: "20"})
+        b = _show_ep(21, 2, "DuckTales", "b.mkv")
+        tracker = _make_tracker(tmp_path)
+        _old_row(tracker, "DuckTales S01E01|" + b["file"], b)
+
+        _scan_items(tracker, [b], reset=True)
+        rows = _episode_rows(tracker)
+        tracker.close()
+
+        assert rows == ["tmdb:20/S01E01|" + b["file"]]
+
+    def test_one_show_in_two_libraries_keeps_both_rows(self, tmp_path, kodi_stubs, kodi_shows):
+        set_kodi_shows({1: "71446", 2: "71446"})
+        en = _show_ep(15, 1, "Money Heist", "en.mkv", episode=5)
+        es = _show_ep(25, 2, "La casa de papel", "es.mkv", episode=5)
+        tracker = _make_tracker(tmp_path)
+        _old_row(tracker, "Money Heist S01E05", en)
+        _old_row(tracker, "La casa de papel S01E05", es)
+
+        _scan_listed(tracker, [en, es])
+        rows = _episode_rows(tracker)
+        locks = [tracker.locked_fields("episode", r) for r in rows]
+        tracker.close()
+
+        assert rows == ["tmdb:71446/S01E05", "tmdb:71446/S01E05|" + es["file"]]
+        assert locks == [{"plot"}, {"plot"}]
+
+    def test_holder_in_another_kodi_show_is_not_a_readd(self, tmp_path, kodi_stubs, kodi_shows):
+        from resources.lib.data.kodi import ITEM_FOUND
+
+        set_kodi_shows({1: "71446", 2: "71446"})
+        en = _show_ep(11, 1, "Money Heist", "en6.mkv", episode=6)
+        es = _show_ep(26, 2, "La casa de papel", "es6.mkv", episode=6)
+        tracker = _make_tracker(tmp_path)
+        _old_row(tracker, "tmdb:71446/S01E06", en)
+
+        with patch("resources.lib.engine.scan.lookup_item",
+                   return_value=(ITEM_FOUND, dict(en))) as lookup:
+            _scan_items(tracker, [es], new_only=True)
+        plain = tracker.get_item("episode", "tmdb:71446/S01E06")
+        locks = tracker.locked_fields("episode", "tmdb:71446/S01E06")
+        rows = _episode_rows(tracker)
+        tracker.close()
+
+        assert kodi_shows.calls == [2, 1]
+        lookup.assert_called_once_with(EPISODE, 11)
+        assert rows == ["tmdb:71446/S01E06", "tmdb:71446/S01E06|" + es["file"]]
+        assert plain["kodi_id"] == 11 and locks == {"plot"}
+
+    def test_holder_whose_show_cannot_be_read_leaves_the_item_unchecked(
+        self, tmp_path, kodi_stubs, kodi_shows
+    ):
+        from resources.lib.data.kodi import ITEM_FOUND
+        from resources.lib.utils import KodiQueryError
+
+        set_kodi_shows({1: "71446", 2: "71446"})
+        en = _show_ep(11, 1, "Money Heist", "en6.mkv", episode=6)
+        es = _show_ep(26, 2, "La casa de papel", "es6.mkv", episode=6)
+        tracker = _make_tracker(tmp_path)
+        _old_row(tracker, "tmdb:71446/S01E06", en)
+
+        def shows(tvshowid=None):
+            if tvshowid == 1:
+                raise KodiQueryError("rpc")
+            return kodi_shows(tvshowid)
+
+        with patch("resources.lib.engine.scan.lookup_item",
+                   return_value=(ITEM_FOUND, dict(en))), \
+                patch("resources.lib.data.kodi.get_show_ids", side_effect=shows):
+            stats = _scan_items(tracker, [es], new_only=True)
+        rows = _episode_rows(tracker)
+        tracker.close()
+
+        assert stats["transient"] == 1 and stats["processed"] == 0
+        assert rows == ["tmdb:71446/S01E06"]
+
+    def test_episode_of_an_unlisted_show_is_skipped(self, tmp_path, kodi_stubs, kodi_shows):
+        set_kodi_shows({1: "10"})
+        stray = _show_ep(99, 9, "Gone Show", "gone.mkv")
+        tracker = _make_tracker(tmp_path)
+        with _scan_log() as log:
+            stats = _scan_listed(tracker, [stray])
+        rows = _episode_rows(tracker)
+        tracker.close()
+
+        assert rows == [] and stats["skipped"] == 1 and stats["processed"] == 0
+        assert "scan.episode_no_show" in [c.kwargs.get("event")
+                                          for c in log.debug.call_args_list]
+
+    def test_replaced_file_follows_its_old_row(self, tmp_path, kodi_stubs, kodi_shows):
+        set_kodi_shows({10: "1"})
+        new = _show_ep(9, 10, "Show", "f2.mkv", episode=2)
+        old = _show_ep(5, 10, "Show", "f.mkv", episode=2)
+        tracker = _make_tracker(tmp_path)
+        _old_row(tracker, "Show S01E02", old)
+
+        _scan_listed(tracker, [new])
+        row = tracker.get_item("episode", "tmdb:1/S01E02")
+        locks = tracker.locked_fields("episode", "tmdb:1/S01E02")
+        rows = _episode_rows(tracker)
+        tracker.close()
+
+        assert rows == ["tmdb:1/S01E02"]
+        assert row["kodi_id"] == 9 and row["source_path"] == new["file"]
+        assert locks == {"plot"}
+
+    def test_replaced_file_resolves_as_a_readd(self, tmp_path, kodi_stubs):
+        from resources.lib.engine.scan import _EpisodeKeys, _resolve_identity
+        from resources.lib.engine.showkeys import ShowContext
+
+        contexts = {10: ShowContext("tmdb:1", "1", "")}
+        new = dict(_show_ep(9, 10, "Show", "f2.mkv", episode=2), show_key="tmdb:1")
+        old = _show_ep(5, 10, "Show", "f.mkv", episode=2)
+        tracker = _make_tracker(tmp_path)
+        _old_row(tracker, "Show S01E02", old)
+
+        with patch("resources.lib.engine.scan.lookup_item") as lookup:
+            resolved = _resolve_identity(
+                tracker, EPISODE, new, 9, contexts, {},
+                episode_keys=_EpisodeKeys(frozenset({9}), frozenset()))
+        tracker.close()
+
+        lookup.assert_not_called()
+        assert (resolved.identity, resolved.readded_from) == ("tmdb:1/S01E02", 5)
+
+    def test_replaced_file_left_alone_while_its_old_entry_is_listed(self, tmp_path, kodi_stubs):
+        from resources.lib.engine.scan import _EpisodeKeys, _resolve_identity
+        from resources.lib.engine.showkeys import ShowContext
+
+        contexts = {10: ShowContext("tmdb:1", "1", "")}
+        new = dict(_show_ep(9, 10, "Show", "f2.mkv", episode=2), show_key="tmdb:1")
+        old = _show_ep(5, 10, "Show", "f.mkv", episode=2)
+        tracker = _make_tracker(tmp_path)
+        _old_row(tracker, "Show S01E02", old)
+
+        resolved = _resolve_identity(
+            tracker, EPISODE, new, 9, contexts, {},
+            episode_keys=_EpisodeKeys(frozenset({5, 9}), frozenset()))
+        rows = _episode_rows(tracker)
+        tracker.close()
+
+        assert rows == ["Show S01E02"]
+        assert resolved.readded_from is None
+
+    @pytest.mark.parametrize("answer,expected", [("gone", "tmdb:1/S01E02"),
+                                                 ("failed", "Show S01E02")])
+    def test_replaced_file_on_a_targeted_scan_asks_kodi(
+        self, answer, expected, tmp_path, kodi_stubs
+    ):
+        from resources.lib.engine.scan import _resolve_identity
+        from resources.lib.engine.showkeys import ShowContext
+
+        contexts = {10: ShowContext("tmdb:1", "1", "")}
+        new = dict(_show_ep(9, 10, "Show", "f2.mkv", episode=2), show_key="tmdb:1")
+        old = _show_ep(5, 10, "Show", "f.mkv", episode=2)
+        tracker = _make_tracker(tmp_path)
+        _old_row(tracker, "Show S01E02", old)
+
+        with patch("resources.lib.engine.scan.lookup_item",
+                   return_value=(answer, None)) as lookup:
+            resolved = _resolve_identity(tracker, EPISODE, new, 9, contexts, {})
+        rows = _episode_rows(tracker)
+        tracker.close()
+
+        lookup.assert_called_once_with(EPISODE, 5)
+        assert rows == [expected]
+        assert resolved.unchecked is (answer == "failed")
+        if answer == "gone":
+            assert resolved.readded_from == 5
+
+    def test_excluded_old_row_moves_and_survives_pruning(self, tmp_path, kodi_stubs, kodi_shows):
+        set_kodi_shows({10: "55555"})
+        episode = _make_episode_item(showtitle="DuckTales")
+        episode["file"] = "smb://server/kids/ducktales/S01E01.mkv"
+        tracker = _make_tracker(tmp_path)
+        _old_row(tracker, "DuckTales S01E01", episode)
+        tracker.update_last_seen("episode", "DuckTales S01E01", "2020-01-01")
+        tracker.commit()
+
+        _scan_listed(tracker, [episode], libraries=_kids_excluded())
+        tracker.commit()
+        tracker.prune_orphans("episode", (date.today() - timedelta(days=30)).isoformat())
+        row = tracker.get_item("episode", "tmdb:55555/S01E01")
+        locks = tracker.locked_fields("episode", "tmdb:55555/S01E01")
+        rows = _episode_rows(tracker)
+        tracker.close()
+
+        assert rows == ["tmdb:55555/S01E01"]
+        assert row["last_seen"] == date.today().isoformat()
+        assert locks == {"plot"}
+
+    def test_update_now_uses_the_full_scans_identity(self, tmp_path, kodi_stubs, kodi_shows):
+        set_kodi_shows({1: "10", 2: "20"}, title="DuckTales")
+        listed = [_show_ep(11, 1, "DuckTales", "a.mkv"), _show_ep(21, 2, "DuckTales", "b.mkv")]
+        (tmp_path / "full").mkdir()
+        (tmp_path / "one").mkdir()
+        full = _make_tracker(tmp_path / "full")
+        _scan_listed(full, [dict(i) for i in listed])
+        one = _make_tracker(tmp_path / "one")
+        _scan_items(one, [dict(listed[1])], reset=True)
+        full_rows, one_rows = _episode_rows(full), _episode_rows(one)
+        full.close()
+        one.close()
+
+        assert one_rows == ["tmdb:20/S01E01"] and set(one_rows) <= set(full_rows)
+
+    def test_converted_rows_need_no_candidate_search(self, tmp_path, kodi_stubs, kodi_shows):
+        from resources.lib.data.tracker import TrackerDB
+
+        set_kodi_shows({1: "10", 2: "20", 3: "30"})
+        a = _show_ep(11, 1, "DuckTales", "a.mkv")
+        b = _show_ep(21, 2, "DuckTales", "b.mkv")
+        f1 = _show_ep(31, 3, "Show", "f1.mkv", episode=2)
+        f2 = _show_ep(32, 3, "Show", "f2.mkv", episode=2)
+        tracker = _make_tracker(tmp_path)
+        _old_row(tracker, "DuckTales S01E01", a)
+        _old_row(tracker, "Show S01E02", f1)
+        _old_row(tracker, "Show S01E02|" + f2["file"], f2)
+        listed = [a, b, f1, f2]
+        _scan_listed(tracker, [dict(i) for i in listed])
+        before = _episode_rows(tracker)
+        tracker.start_new_cycle()
+
+        with patch.object(TrackerDB, "_episode_key_candidates",
+                          autospec=True, side_effect=TrackerDB._episode_key_candidates) as spy:
+            _scan_listed(tracker, [dict(i) for i in listed])
+        after = _episode_rows(tracker)
+        tracker.close()
+
+        assert spy.call_count == 0
+        assert after == before
+
+    @pytest.mark.parametrize("media_type", [EPISODE, SEASON])
+    def test_failed_show_listing_fails_the_pass(self, media_type, tmp_path, kodi_stubs):
+        from resources.lib.utils import KodiQueryError
+
+        tracker = _make_tracker(tmp_path)
+        with patch("resources.lib.data.kodi.get_show_ids",
+                   side_effect=KodiQueryError("rpc")), \
+                patch("resources.lib.data.kodi.get_all_items",
+                      return_value=[_make_episode_item()]) as listing, \
+                patch("resources.lib.data.kodi.get_seasons_for_scan") as seasons, \
+                pytest.raises(KodiQueryError):
+            run_scan(media_type, tracker, _libs(frozenset({"plot", "poster"})), "k",
+                     _make_settings())
+        rows = tracker._conn.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+        tracker.close()
+
+        assert rows == 0
+        listing.assert_not_called()
+        seasons.assert_not_called()
+
+    def test_kodis_show_id_wins_over_the_recorded_one(self, tmp_path, kodi_stubs, kodi_shows):
+        set_kodi_shows({1: "10"})
+        episode = _show_ep(11, 1, "Show", "a.mkv")
+        tracker = _make_tracker(tmp_path)
+        tracker.upsert_item("tvshow", "tmdb:10", kodi_id=1, tmdb_id="99")
+        tracker.update_last_seen("tvshow", "tmdb:10", date.today().isoformat())
+        tracker.commit()
+
+        with patch("resources.lib.data.kodi.get_all_items", return_value=[episode]), \
+                patch("resources.lib.data.kodi.update_item", return_value=True), \
+                patch("resources.lib.providers.tmdb.fetch_season",
+                      return_value=[]) as fetch:
+            run_scan(EPISODE, tracker, _libs(frozenset({"plot"})), "k", _make_settings())
+        with patch("resources.lib.data.kodi.get_seasons_for_scan",
+                   return_value=[]) as seasons:
+            run_scan(SEASON, tracker, _libs(frozenset({"poster"})), "k", _make_settings())
+        rows = _episode_rows(tracker)
+        tracker.close()
+
+        assert rows == ["tmdb:10/S01E01"]
+        assert fetch.call_args.args[0] == "10"
+        assert seasons.call_args.args == ({1: "10"},)
+
+    def test_full_pass_lists_the_shows_once(self, tmp_path, kodi_stubs, kodi_shows):
+        set_kodi_shows({1: "10", 2: "20"})
+        listed = [_show_ep(11, 1, "A", "a.mkv"), _show_ep(12, 1, "A", "a2.mkv", episode=2),
+                  _show_ep(21, 2, "B", "b.mkv")]
+        tracker = _make_tracker(tmp_path)
+        _scan_listed(tracker, listed)
+        tracker.close()
+
+        assert kodi_shows.calls == [None]
+
+    def test_update_now_reads_only_its_show(self, tmp_path, kodi_stubs, kodi_shows):
+        set_kodi_shows({1: "10", 2: "20"})
+        tracker = _make_tracker(tmp_path)
+        _scan_items(tracker, [_show_ep(21, 2, "B", "b.mkv")], reset=True)
+        tracker.close()
+
+        assert kodi_shows.calls == [2]
+
+
+class TestShowAgeDate:
+    @staticmethod
+    def _shows(*ids):
+        items = []
+        for tvshowid in ids:
+            item = _make_tvshow_item(tmdb_id=str(tvshowid * 100))
+            item["tvshowid"] = tvshowid
+            items.append(item)
+        return items
+
+    @staticmethod
+    def _scan(tracker, libraries=None, **kwargs):
+        with patch("resources.lib.providers.tmdb.fetch_tvshow",
+                   return_value=_tmdb_tvshow_response()), \
+                patch("resources.lib.data.kodi.update_item", return_value=True):
+            return run_scan(TVSHOW, tracker, libraries or _libs(frozenset({"plot"})), "k",
+                            _make_settings(), **kwargs)
+
+    def test_shows_carry_their_newest_episode_date(self, tmp_path, kodi_stubs):
+        shows = self._shows(1, 2)
+        tracker = _make_tracker(tmp_path)
+        with patch("resources.lib.data.kodi.get_all_items", return_value=shows), \
+                patch("resources.lib.data.kodi.newest_episode_dates",
+                      return_value={1: "2026-11-01"}) as dates:
+            self._scan(tracker)
+        tracker.close()
+
+        dates.assert_called_once_with(None)
+        assert shows[0]["age_date"] == "2026-11-01"
+        assert "age_date" not in shows[1]
+
+    def test_update_now_reads_its_own_shows_dates(self, tmp_path, kodi_stubs):
+        shows = self._shows(10)
+        tracker = _make_tracker(tmp_path)
+        with patch("resources.lib.data.kodi.newest_episode_dates",
+                   return_value={10: "2026-11-01"}) as dates:
+            self._scan(tracker, items=shows, reset=True)
+        tracker.close()
+
+        dates.assert_called_once_with(10)
+        assert shows[0]["age_date"] == "2026-11-01"
+
+    def test_failed_dates_fall_back_to_the_first_air_date(self, tmp_path, kodi_stubs):
+        from resources.lib.utils import KodiQueryError
+
+        shows = self._shows(1, 2)
+        tracker = _make_tracker(tmp_path)
+        with patch("resources.lib.data.kodi.get_all_items", return_value=shows), \
+                patch("resources.lib.data.kodi.newest_episode_dates",
+                      side_effect=KodiQueryError("rpc")) as dates, \
+                _scan_log() as log:
+            stats = self._scan(tracker)
+        tracker.close()
+
+        dates.assert_called_once_with(None)
+        warnings = [c.kwargs.get("event") for c in log.warning.call_args_list]
+        assert warnings.count("scan.decorate_failed") == 1
+        assert stats["processed"] == 2
+        assert not any("age_date" in s for s in shows)
+
+    def test_no_dates_without_a_show_field(self, tmp_path, kodi_stubs):
+        tracker = _make_tracker(tmp_path)
+        with patch("resources.lib.data.kodi.get_all_items", return_value=self._shows(1, 2)), \
+                patch("resources.lib.data.kodi.newest_episode_dates") as dates:
+            self._scan(tracker, libraries=_libs(frozenset({"thumb"})))
+        tracker.close()
+
+        dates.assert_not_called()
+
+    def test_no_dates_when_every_show_is_done_this_cycle(self, tmp_path, kodi_stubs):
+        shows = self._shows(1, 2)
+        tracker = _make_tracker(tmp_path)
+        for show in shows:
+            identity = compute_identity(show, TVSHOW)
+            tracker.upsert_item("tvshow", identity, kodi_id=show["tvshowid"])
+            tracker.mark_cycle_processed("tvshow", identity)
+        tracker.commit()
+        with patch("resources.lib.data.kodi.get_all_items", return_value=shows), \
+                patch("resources.lib.data.kodi.newest_episode_dates") as dates:
+            stats = self._scan(tracker)
+        tracker.close()
+
+        dates.assert_not_called()
+        assert stats["processed"] == 0

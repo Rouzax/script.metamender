@@ -74,8 +74,13 @@ Logging:
         - scan.language_unmapped (WARNING): A folder or fallback language code
           has no TheTVDB language, so TVDB is not asked for it; once per code
           per scan
-        - scan.rekey_failed (WARNING): A show's title was written, but its
-          episode rows could not be re-keyed to it
+        - scan.episode_no_show (DEBUG): An episode skipped because Kodi did
+          not list its show, so it has no show key and no identity
+        - scan.holder_show_failed (DEBUG): The show of an episode a tracker
+          row records could not be read; the item is left unchecked
+        - scan.decorate_failed (WARNING): Kodi's newest episode dates could
+          not be read; the pass's shows count their age from their first
+          air date
 """
 from __future__ import annotations
 
@@ -102,7 +107,13 @@ from resources.lib.constants import (
 )
 from resources.lib.data import kodi
 from resources.lib.data.identity import compute_identity
-from resources.lib.data.kodi import ITEM_FAILED, ITEM_FOUND, get_item_by_id, lookup_item
+from resources.lib.data.kodi import (
+    ITEM_FAILED,
+    ITEM_FOUND,
+    ITEM_GONE,
+    get_item_by_id,
+    lookup_item,
+)
 from resources.lib.data.libraries import (
     TITLE_LANGUAGE,
     TITLE_ORIGINAL,
@@ -111,7 +122,7 @@ from resources.lib.data.libraries import (
     scan_settings,
 )
 from resources.lib.data.localart import EXISTS, MISSING, local_art_state
-from resources.lib.data.media_types import SEASON, SET, MediaType
+from resources.lib.data.media_types import EPISODE, SEASON, SET, TVSHOW, MediaType
 from resources.lib.data.nfo import NFO, UNREACHABLE, media_gone, nfo_state
 from resources.lib.data.presets import load_preset
 from resources.lib.data.setfolder import folder_for
@@ -218,6 +229,13 @@ from resources.lib.engine.scanctx import (
     kodi_form,
 )
 from resources.lib.engine.sets import prepare_sets, set_nfo_state
+from resources.lib.engine.showkeys import (
+    ShowContext,
+    context_for,
+    load_show_contexts,
+    tmdb_by_show,
+    tvdb_by_show,
+)
 from resources.lib.engine.text import (
     _resolve_ratings,
     _text_chain,
@@ -225,6 +243,7 @@ from resources.lib.engine.text import (
 )
 from resources.lib.providers.languages import tmdb_language
 from resources.lib.utils import (
+    KodiQueryError,
     get_logger,
     is_empty,
 )
@@ -1319,10 +1338,118 @@ def _twin_entries(
     return {key: ids for key, ids in by_key.items() if len(ids) > 1}
 
 
+def _shared_identities(items: list[dict[str, Any]], media_type: MediaType) -> frozenset[str]:
+    """The identities that listed entries with more than one distinct file
+    compute: such an identity is a genuine duplicate, whose ``|<file>`` rows
+    stay duplicates (TrackerDB.adopt_episode_key's ``sole``)."""
+    files: dict[str, set[str]] = {}
+    for item in items:
+        identity = compute_identity(item, media_type)
+        if identity:
+            files.setdefault(identity, set()).add(str(item.get("file") or ""))
+    return frozenset(identity for identity, paths in files.items() if len(paths) > 1)
+
+
+@dataclass(frozen=True)
+class _EpisodeKeys:
+    """What a pass's listing tells the episode-key rename. ``listed`` is the
+    Kodi ids of a full pass's listing, None on a targeted or library-event
+    pass, which sees only some entries; ``shared`` is _shared_identities of
+    a full pass."""
+
+    listed: frozenset[int] | None = None
+    shared: frozenset[str] = frozenset()
+
+    def sole(self, identity: str) -> bool:
+        """Whether no other listed entry with another file computes
+        ``identity``; only a full pass can tell."""
+        return self.listed is not None and identity not in self.shared
+
+
+def _old_episode_keys(item: dict[str, Any], show_contexts: dict[int, ShowContext]) -> list[str]:
+    """Plain keys the episode had before its show key: ``"<showtitle> SxxEyy"``,
+    and the same numbers under the show's TheTVDB key when its key is TMDB's
+    (a show that gained a TMDB id)."""
+    numbers = "S{:02d}E{:02d}".format(int(item.get("season", 0) or 0),
+                                      int(item.get("episode", 0) or 0))
+    keys = []
+    showtitle = str(item.get("showtitle") or "")
+    if showtitle:
+        keys.append("{} {}".format(showtitle, numbers))
+    context = show_contexts.get(int(item.get("tvshowid", -1)))
+    if context is not None and context.show_key.startswith("tmdb:") and context.tvdb:
+        keys.append("tvdb:{}/{}".format(context.tvdb, numbers))
+    return keys
+
+
+def _adopt_replaced_file(
+    tracker: TrackerDB, item: dict[str, Any], identity: str, kodi_id: Any,
+    show_contexts: dict[int, ShowContext],
+    cache: dict[int, tuple[str, dict[str, Any] | None]], episode_keys: _EpisodeKeys,
+) -> bool:
+    """Move the old plain row of an episode whose file was replaced (new
+    file, new Kodi id) before its first scan under its show key to
+    ``identity``, once the row's Kodi id is known to be gone: absent from a
+    full pass's listing, or answered gone by Kodi. The scan then hands the
+    row on as a re-add. Returns True when Kodi did not answer, so the item
+    is left unchecked."""
+    orphan = tracker.episode_key_orphan(_old_episode_keys(item, show_contexts))
+    if orphan is None:
+        return False
+    old_identity, old_kodi_id = orphan
+    if old_kodi_id is not None:
+        if episode_keys.listed is not None:
+            if old_kodi_id in episode_keys.listed:
+                return False
+            # Absent from the full listing: the re-add check below needs
+            # no call to know it.
+            cache.setdefault(old_kodi_id, (ITEM_GONE, None))
+        else:
+            status, _other = _cached_lookup(tracker, EPISODE, old_kodi_id, show_contexts, cache)
+            if status == ITEM_FAILED:
+                return True
+            if status != ITEM_GONE:
+                return False
+    tracker.adopt_episode_key(identity, kodi_id, str(item.get("file") or ""),
+                              old_identity=old_identity)
+    return False
+
+
+class _NewestEpisodes:
+    """Each show's newest episode date in Kodi for a TVSHOW pass, read when
+    the first show needs it: one listing of every show's on a listed pass,
+    one query per show on a targeted one. A failed read is logged once and
+    not retried in the pass; the shows then have no date."""
+
+    def __init__(self, whole_library: bool) -> None:
+        self._whole_library = whole_library
+        self._dates: dict[int, str] = {}
+        self._asked: set[int | None] = set()
+        self._failed = False
+
+    def date_for(self, tvshowid: int) -> str | None:
+        """The show's newest episode date, None when it has none or Kodi
+        could not answer."""
+        key = None if self._whole_library else tvshowid
+        if not self._failed and key not in self._asked:
+            self._asked.add(key)
+            try:
+                self._dates.update(kodi.newest_episode_dates(key))
+            except KodiQueryError:
+                # kodi logged the failed query; the pass goes on.
+                self._failed = True
+                log.warning(
+                    "Newest episode dates unavailable, shows age from their first air date",
+                    event="scan.decorate_failed", tvshowid=key,
+                )
+        return self._dates.get(tvshowid)
+
+
 def _resolve_identity(
     tracker: TrackerDB, media_type: MediaType, item: dict[str, Any], kodi_id: Any,
-    show_id_map: dict[int, str], cache: dict[int, tuple[str, dict[str, Any] | None]],
+    show_contexts: dict[int, ShowContext], cache: dict[int, tuple[str, dict[str, Any] | None]],
     twins: dict[tuple[str, str], list[int]] | None = None,
+    episode_keys: _EpisodeKeys | None = None,
 ) -> Resolved:
     """The tracker row for this Kodi item: its ``<identity>|<file>`` row when
     it has one, else compute_identity's.
@@ -1347,21 +1474,37 @@ def _resolve_identity(
     - The query failed: nothing is known, so the answer is ``unchecked``
       and the scan leaves the item and the row alone until it can tell.
 
+    An episode's row first moves to its key under the show key when it is
+    still under an older one (TrackerDB.adopt_episode_key, with
+    ``episode_keys`` telling a full pass's listing), the own ``|<file>``
+    key before the plain one.
+
     Answers are kept in ``cache`` by Kodi id for the scan, so a holder many
-    items point at is asked about once. Kodi gives a season no ids, so the
-    holder season gets its show's TMDB id from ``show_id_map``, as the
-    listing did for this one; it has no file either, so a season holder is
-    never taken for a second entry of the same file.
+    items point at is asked about once. Kodi gives a season or an episode
+    no show ids, so the holder gets them from its show's context in
+    ``show_contexts``, as the listing did for this item; a season holder has
+    no file either, so it is never taken for a second entry of the same file.
     """
     identity = compute_identity(item, media_type)
     file_path = item.get("file", "")
     own = "{}|{}".format(identity, file_path)
+    if media_type is EPISODE:
+        keys = episode_keys or _EpisodeKeys()
+        sole = keys.sole(identity)
+        tracker.adopt_episode_key(own, kodi_id, file_path, sole)
+        tracker.adopt_episode_key(identity, kodi_id, file_path, sole)
+        if (tracker.get_item(media_type.name, own) is None
+                and tracker.get_item(media_type.name, identity) is None
+                and _adopt_replaced_file(tracker, item, identity, kodi_id,
+                                         show_contexts, cache, keys)):
+            return Resolved(identity, unchecked=True)
     row_identity = own
     row = tracker.get_item(media_type.name, own)
     if row is None:
-        # An id written back to Kodi (_enrich_imdb_id) changes the identity
-        # the item computes; keep its tracker row under the new one.
-        tracker.adopt_identity(media_type.name, identity, kodi_id)
+        if media_type is not EPISODE:
+            # An id written back to Kodi (_enrich_imdb_id) changes the
+            # identity the item computes; keep its tracker row under the new one.
+            tracker.adopt_identity(media_type.name, identity, kodi_id)
         row_identity = identity
         row = tracker.get_item(media_type.name, identity)
     recorded = row.get("kodi_id") if row else None
@@ -1371,7 +1514,7 @@ def _resolve_identity(
     if recorded in listed_twins:
         return Resolved(row_identity, duplicate_of=recorded)
 
-    status, other = _cached_lookup(media_type, recorded, show_id_map, cache)
+    status, other = _cached_lookup(tracker, media_type, recorded, show_contexts, cache)
     if status == ITEM_FAILED:
         return Resolved(row_identity, unchecked=True)
     other_identity = compute_identity(other, media_type) if other else ""
@@ -1406,27 +1549,55 @@ def _lowest_twin(resolved: Resolved, kodi_id: Any, listed_twins: list[int]) -> R
 
 
 def _cached_lookup(
-    media_type: MediaType, kodi_id: int, show_id_map: dict[int, str],
+    tracker: TrackerDB, media_type: MediaType, kodi_id: int,
+    show_contexts: dict[int, ShowContext],
     cache: dict[int, tuple[str, dict[str, Any] | None]],
 ) -> tuple[str, dict[str, Any] | None]:
-    """lookup_item's answer for ``kodi_id``, asked once per scan."""
+    """lookup_item's answer for ``kodi_id``, asked once per scan. A holder
+    episode gets its show key from its own show's context, loaded into
+    ``show_contexts`` when the pass does not hold it (another Kodi show
+    with the same best id must compare equal); when that show cannot be
+    read, the answer is ITEM_FAILED, as for a failed lookup."""
     if kodi_id not in cache:
         status, other = lookup_item(media_type, kodi_id)
         if other is not None and media_type is SEASON:
-            other["show_tmdb_id"] = show_id_map.get(int(other.get("tvshowid", -1)))
+            context = show_contexts.get(int(other.get("tvshowid", -1)))
+            other["show_tmdb_id"] = context.tmdb if context is not None else None
+        elif other is not None and media_type is EPISODE:
+            try:
+                context = context_for(tracker, show_contexts, int(other.get("tvshowid", -1)))
+            except KodiQueryError:
+                log.debug("Holder episode's show could not be read",
+                          event="scan.holder_show_failed", kodi_id=kodi_id,
+                          tvshowid=other.get("tvshowid"))
+                context = None
+            if context is None:
+                status, other = ITEM_FAILED, None
+            else:
+                other["show_key"] = context.show_key
         cache[kodi_id] = (status, other)
     return cache[kodi_id]
 
 
-def _stamp_excluded(tracker: TrackerDB, media_type: MediaType, item: dict[str, Any]) -> None:
+def _stamp_excluded(
+    tracker: TrackerDB, media_type: MediaType, item: dict[str, Any], sole: bool = False,
+) -> None:
     """Stamp today's last_seen on the row of an item in an excluded library
     without resolving its identity: its ``<identity>|<file>`` row when it has
-    one, else the identity it computes. A season of a show without a TMDB id
-    has no identity and no row."""
+    one, else the identity it computes. A season of a show without a TMDB id,
+    or an episode of a show without a context, has no identity and no row.
+    An episode's row first moves to its key under the show key, as in
+    _resolve_identity (``sole`` likewise), so orphan pruning does not take
+    the row stamped under an older key; Kodi is not asked, so the
+    replaced-file fallback is not tried."""
     identity = compute_identity(item, media_type)
     if not identity:
         return
-    own = "{}|{}".format(identity, item.get("file", ""))
+    file_path = item.get("file", "")
+    own = "{}|{}".format(identity, file_path)
+    if media_type is EPISODE:
+        tracker.adopt_episode_key(own, item.get(media_type.kodi_id_field), file_path, sole)
+        tracker.adopt_episode_key(identity, item.get(media_type.kodi_id_field), file_path, sole)
     if tracker.get_item(media_type.name, own) is not None:
         identity = own
     tracker.update_last_seen(media_type.name, identity, date.today().isoformat())
@@ -1461,12 +1632,11 @@ def manages_art(media_type: MediaType, libraries: LibraryConfig) -> bool:
 
 
 def _season_items(
-    tracker: TrackerDB, show_id_map: dict[int, str], new_only: bool,
-    libraries: LibraryConfig, stats: dict[str, Any],
+    ctx: _ScanCtx, new_only: bool, libraries: LibraryConfig, stats: dict[str, Any],
 ) -> list[dict[str, Any]]:
     """The library's seasons with their show's folder and ids
-    (kodi.get_seasons_for_scan); with ``new_only`` those whose Kodi id the
-    tracker does not know yet.
+    (kodi.get_seasons_for_scan, with the pass's show maps); with
+    ``new_only`` those whose Kodi id the tracker does not know yet.
 
     With ``new_only`` a season whose show folder is in a library or
     subfolder that is not included is counted as excluded in ``stats`` and
@@ -1474,10 +1644,10 @@ def _season_items(
     tracker row, so every library-event scan lists it as new again, and
     the item loop would stamp its last_seen one write at a time. The next
     full scan stamps it."""
-    items = kodi.get_seasons_for_scan(show_id_map, show_tvdb_map=tracker.get_show_tvdb_map())
+    items = kodi.get_seasons_for_scan(ctx.show_id_map, show_tvdb_map=ctx.show_tvdb_map)
     if not new_only:
         return items
-    known = tracker.known_kodi_ids(SEASON.name)
+    known = ctx.tracker.known_kodi_ids(SEASON.name)
     fresh: list[dict[str, Any]] = []
     excluded = 0
     for item in items:
@@ -1648,7 +1818,6 @@ def run_scan(
     tmdb_api_key: str,
     settings: dict[str, Any],
     monitor: Any = None,
-    show_id_map: dict[int, str] | None = None,
     items: list[dict[str, Any]] | None = None,
     breaker: CircuitBreaker | None = None,
     reset: bool = False,
@@ -1689,12 +1858,15 @@ def run_scan(
             file now instead of weekly; Update now always does).
         monitor: xbmc.Monitor instance (has abortRequested()), or
             None for tests.
-        show_id_map: Dict mapping a show's Kodi id to its show-level TMDB ID.
-            Required for season and episode scans so their TMDB calls use the
-            show ID. The show TVDB ids come from the tracker.
         items: Pre-built list of Kodi items to process. When provided,
             skips the Kodi library query. Useful for targeted scans
-            (single item, folder, season) and testing.
+            (single item, folder, season) and testing. A season or episode
+            pass reads its shows' contexts (engine/showkeys.py: an episode's
+            show key, the show ids its fetches use) for every show Kodi
+            lists, or only for the shows of these items; a TVSHOW pass reads
+            the shows' newest episode dates (``age_date``) the same way.
+            A failed read of the contexts raises KodiQueryError before any
+            item is processed, as a failed listing does.
         breaker: Shared CircuitBreaker for this scan cycle. The daemon
             creates one per cycle and passes the same instance into each
             media-type pass so a provider that fails repeatedly stays
@@ -1741,40 +1913,6 @@ def run_scan(
     ui_language = str(settings.get("ui_language") or kodi_ui_language())
     # One gate for every library: its request cap and memo are per cycle.
     gate = cert_gate or SiteGate(frozenset(settings.get("cert_sites") or ()), breaker, monitor)
-    shared = _ScanCtx(
-        media_type=media_type,
-        tracker=tracker,
-        breaker=breaker,
-        pacer=_Pacer(settings.get("rate_limit", 0.25)),
-        tmdb_api_key=tmdb_api_key,
-        enabled_fields=frozenset(),
-        show_id_map=show_id_map or {},
-        show_tvdb_map=(
-            tracker.get_show_tvdb_map() if media_type.name == "episode" else {}
-        ),
-        checked_shows=(
-            tracker.get_checked_show_ids()
-            if media_type.name == "episode" else frozenset()
-        ),
-        season_cache={},
-        tvdb_cache={},
-        logged_once=set(),
-        counts={"unknown_ids_accepted": 0, "episodes_found_by_tvdb": 0},
-        schedule=schedule,
-        rating_pref=FOLLOW_SCRAPER,
-        text_order=TEXT_FOLLOW_SCRAPER,
-        fallback_order=FALLBACK_TVDB_FIRST,
-        imdb_ready=bool(settings.get("imdb_ready", False)),
-        reset=reset,
-        tracked_shows=(
-            tracker.get_tracked_show_ids()
-            if media_type.name == "episode" else frozenset()
-        ),
-        fanart_client_key=str(settings.get("fanart_client_key") or ""),
-        fanart_cache={} if fanart_cache is None else fanart_cache,
-        show_cache={} if show_cache is None else show_cache,
-        set_folder=kodi.movie_set_folder() if media_type is SET else "",
-    )
     # Built on a library's first item, so a library the pass never meets
     # costs nothing (and logs no certification error).
     passes: dict[str, _LibraryPass] = {}
@@ -1800,8 +1938,57 @@ def run_scan(
         stats["aborted"] = True
         return stats
 
+    # One merge of Kodi's show listing and the tracker's recorded ids gives
+    # an episode its show key and the season and episode fetches their show
+    # ids. Without it keys would not match the rows and fetches would have
+    # no show ids, so a failed read leaves run_scan (KodiQueryError) as a
+    # failed listing does, and the caller retries the pass.
+    show_contexts: dict[int, ShowContext] = {}
+    if media_type in (SEASON, EPISODE):
+        show_contexts = load_show_contexts(
+            tracker,
+            None if items is None
+            else [int(it["tvshowid"]) for it in items if it.get("tvshowid") is not None],
+        )
+    # Only a full pass sees every entry: what is missing from its listing is
+    # gone, and an identity no other file computes is not a duplicate.
+    full_pass = items is None and not new_only
+    listed_pass = items is None
+    shared = _ScanCtx(
+        media_type=media_type,
+        tracker=tracker,
+        breaker=breaker,
+        pacer=_Pacer(settings.get("rate_limit", 0.25)),
+        tmdb_api_key=tmdb_api_key,
+        enabled_fields=frozenset(),
+        show_id_map=tmdb_by_show(show_contexts),
+        show_tvdb_map=tvdb_by_show(show_contexts),
+        checked_shows=(
+            tracker.get_checked_show_ids()
+            if media_type.name == "episode" else frozenset()
+        ),
+        season_cache={},
+        tvdb_cache={},
+        logged_once=set(),
+        counts={"unknown_ids_accepted": 0, "episodes_found_by_tvdb": 0},
+        schedule=schedule,
+        rating_pref=FOLLOW_SCRAPER,
+        text_order=TEXT_FOLLOW_SCRAPER,
+        fallback_order=FALLBACK_TVDB_FIRST,
+        imdb_ready=bool(settings.get("imdb_ready", False)),
+        reset=reset,
+        tracked_shows=(
+            tracker.get_tracked_show_ids()
+            if media_type.name == "episode" else frozenset()
+        ),
+        fanart_client_key=str(settings.get("fanart_client_key") or ""),
+        fanart_cache={} if fanart_cache is None else fanart_cache,
+        show_cache={} if show_cache is None else show_cache,
+        set_folder=kodi.movie_set_folder() if media_type is SET else "",
+        show_contexts=show_contexts,
+    )
     if items is None and media_type is SEASON:
-        items = _season_items(tracker, shared.show_id_map, new_only, libraries, stats)
+        items = _season_items(shared, new_only, libraries, stats)
     elif items is None and media_type is SET:
         items = prepare_sets(shared, libraries, new_only, only_set, stats,
                              _before_set_move(monitor, reset, stats),
@@ -1812,6 +1999,21 @@ def run_scan(
             _new_items(tracker, media_type, art, libraries, stats) if new_only
             else kodi.get_all_items(media_type, art=art)
         )
+    episode_keys = _EpisodeKeys()
+    if media_type is EPISODE:
+        for item in items:
+            context = show_contexts.get(int(item.get("tvshowid", -1)))
+            if context is None:
+                item.pop("show_key", None)
+            else:
+                item["show_key"] = context.show_key
+        if full_pass:
+            episode_keys = _EpisodeKeys(
+                frozenset(int(it[EPISODE.kodi_id_field]) for it in items
+                          if it.get(EPISODE.kodi_id_field) is not None),
+                _shared_identities(items, EPISODE),
+            )
+    newest_episodes = _NewestEpisodes(whole_library=listed_pass)
     needed = _pass_providers(media_type, libraries, items, reset)
     # Kodi's answers about the Kodi ids tracker rows record, for this pass.
     holder_answers: dict[int, tuple[str, dict[str, Any] | None]] = {}
@@ -1889,19 +2091,29 @@ def run_scan(
                 event="scan.skip", reason="excluded", title=title,
                 media_type=media_type.name, library=lib.path,
             )
-            _stamp_excluded(tracker, media_type, item)
+            _stamp_excluded(tracker, media_type, item,
+                            episode_keys.sole(compute_identity(item, media_type)))
             stats["skipped"] += 1
             stats["excluded"] += 1
             continue
 
         # A season is keyed on its show's TMDB id, so without one it has no
-        # identity; it is picked up once its show is resolved.
-        if media_type is SEASON and not compute_identity(item, media_type):
-            log.debug(
-                "Skipping season of a show without a TMDB id",
-                event="scan.season_no_show_id", title=title,
-                tvshowid=item.get("tvshowid"),
-            )
+        # identity; it is picked up once its show is resolved. An episode is
+        # keyed on its show's key, which a show Kodi did not list has not:
+        # a key from its showtitle would be read as another item's row.
+        if media_type in (SEASON, EPISODE) and not compute_identity(item, media_type):
+            if media_type is SEASON:
+                log.debug(
+                    "Skipping season of a show without a TMDB id",
+                    event="scan.season_no_show_id", title=title,
+                    tvshowid=item.get("tvshowid"),
+                )
+            else:
+                log.debug(
+                    "Skipping episode of a show without a context",
+                    event="scan.episode_no_show", title=title,
+                    tvshowid=item.get("tvshowid"),
+                )
             stats["skipped"] += 1
             continue
 
@@ -1912,7 +2124,7 @@ def run_scan(
         resolved = (
             Resolved(compute_identity(item, media_type)) if media_type is SET
             else _resolve_identity(tracker, media_type, item, kodi_id,
-                                   shared.show_id_map, holder_answers, twins)
+                                   show_contexts, holder_answers, twins, episode_keys)
         )
         # MetaMender does not merge or remove a second Kodi entry for a file:
         # that is the user's library. It is left alone and the row stays with
@@ -1975,6 +2187,13 @@ def run_scan(
             tracker.update_last_seen(media_type.name, identity, date.today().isoformat())
             stats["skipped"] += 1
             continue
+
+        if media_type is TVSHOW:
+            # The show's age counts from its newest episode in the library;
+            # without one, from its own first air date.
+            age_date = newest_episodes.date_for(int(item.get("tvshowid", -1)))
+            if age_date:
+                item["age_date"] = age_date
 
         language, fill_only = folder_language_rules(folder_language, ui_language)
         if fill_only and "language_unconfigured" not in ctx.logged_once:
@@ -2371,17 +2590,6 @@ def run_scan(
             tracker, media_type.name, identity, item, written, fields_to_write, fs_map,
             missing,
         )
-        # Episodes are keyed on their show's title; keep their rows. A failed
-        # re-key is undone in the tracker, so the episodes keep the old key
-        # and start over under the new title.
-        if (media_type.name == "tvshow" and "title" in written and item.get("title")
-                and tracker.rename_show_episodes(
-                    item["title"], fields_to_write["title"]) is None):
-            log.warning(
-                "Show title written, but its episode rows kept the old title",
-                event="scan.rekey_failed", identity=identity,
-                old_title=item["title"], new_title=fields_to_write["title"],
-            )
 
         # A field whose write was attempted and rejected by Kodi was NOT filled,
         # so its clock must not advance: otherwise aged content reaches FINAL on

@@ -353,7 +353,8 @@ def get_seasons_for_scan(
     Kodi gives a season no file and no ids, so each carries its show's: the
     show folder as ``file`` (which places it in a library and holds the
     tvshow.nfo that governs it), and ``show_tmdb_id`` / ``show_tvdb_id`` from
-    the tracker's show maps, None when unknown. A season of a show Kodi did
+    ``show_id_map`` / ``show_tvdb_map`` (the per-show contexts' ids,
+    engine/showkeys.py), None when unknown. A season of a show Kodi did
     not list keeps an empty ``file``. ``show_seasons`` lists the season
     numbers Kodi has for that show ("All seasons" excluded), the reference
     for the fanart.tv season poster tie-break.

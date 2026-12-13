@@ -147,7 +147,6 @@ def test_prepare_imdb_ratings_exception_yields_not_ready(kodi_stubs):
 
 def test_run_scan_passes_imdb_ready_to_every_pass(kodi_stubs):
     tracker = MagicMock()
-    tracker.get_show_id_map.return_value = {}
     settings = {"tmdb_api_key": "k"}
     libraries = LibraryConfig([_lib("/m/"), _lib("/k/", included=False)])
     with patch.object(daemon, "_prepare_imdb_ratings", return_value=True) as prep, \
@@ -168,14 +167,14 @@ def test_daemon_scans_seasons_between_shows_and_episodes(kodi_stubs):
         order.append(kw["media_type"])
         return {}
 
-    tracker.get_show_id_map.side_effect = lambda: order.append("show_id_map") or {7: "4607"}
     with patch.object(daemon, "_prepare_imdb_ratings", return_value=True), \
             patch.object(daemon, "run_scan", side_effect=scan) as run:
         stats = daemon._run_scan(tracker, LibraryConfig([_lib("/m/", toggles=("posters",))]),
                                  {"tmdb_api_key": "k"}, _AbortMonitor(), new_only=True)
-    assert order == [MOVIE, TVSHOW, "show_id_map", SEASON, EPISODE]
+    assert order == [MOVIE, TVSHOW, SEASON, EPISODE]
     by_type = {c.kwargs["media_type"]: c.kwargs for c in run.call_args_list}
-    assert by_type[SEASON]["show_id_map"] == {7: "4607"}
+    # The season and episode passes read the show ids themselves.
+    assert all("show_id_map" not in kw for kw in by_type.values())
     assert by_type[SEASON]["new_only"] is True
     assert by_type[SEASON]["breaker"] is by_type[EPISODE]["breaker"]
     # One cache per cycle: the show pass's answers serve the season pass.
@@ -193,7 +192,6 @@ def test_daemon_runs_set_pass_after_movies(kodi_stubs):
         order.append(kw["media_type"])
         return {}
 
-    tracker.get_show_id_map.return_value = {}
     libraries = LibraryConfig([_lib("/m/", toggles=("posters", "movie_sets"))])
     with patch.object(daemon, "_prepare_imdb_ratings", return_value=True), \
             patch.object(daemon, "run_scan", side_effect=scan) as run:
@@ -235,7 +233,7 @@ def test_prune_keeps_the_rows_of_a_type_not_scanned():
         "movie", "tvshow", "episode"]
 
 
-def test_no_season_listing_without_a_poster_library(kodi_stubs, tmp_path):
+def test_no_season_listing_without_a_poster_library(kodi_stubs, kodi_shows, tmp_path):
     from resources.lib.data.tracker import TrackerDB
 
     listed = []
@@ -321,6 +319,61 @@ def test_kodi_query_failure_backs_off(monkeypatch, kodi_stubs):
     scan_mock = _run_daemon_ticks(monkeypatch, KodiQueryError("rpc"), ticks=5)
 
     assert scan_mock.call_count == 1
+
+
+class _PendingEventMonitor(_FakeMonitor):
+    """A library-event request stays pending until a scan clears it."""
+
+    def __init__(self, ticks):
+        super().__init__(ticks)
+        self.cleared = 0
+
+    def has_pending_scan(self, _debounce):
+        return True
+
+    def clear_scan_request(self):
+        self.cleared += 1
+
+
+def test_failed_show_context_read_backs_off_like_a_failed_listing(kodi_stubs):
+    """The episode pass cannot run without its shows' contexts: Kodi failing
+    to list the shows fails the cycle through the real run_scan, as a failed
+    item listing does, so nothing is marked done."""
+    from resources.lib.data.kodi import KodiQueryError
+
+    monitor = _PendingEventMonitor(5)
+    tracker = MagicMock()
+    tracker.get_scan_state.return_value = None
+    real_run_scan = daemon._run_scan
+    with patch.object(daemon, "MetaMendMonitor", return_value=monitor), \
+            patch.object(daemon, "TrackerDB", return_value=tracker), \
+            patch.object(daemon, "_run_scan", wraps=real_run_scan) as run, \
+            patch.object(daemon, "_prepare_imdb_ratings", return_value=False), \
+            patch.object(daemon, "_load_settings",
+                         return_value={"tmdb_api_key": "k",
+                                       "resume_interrupted": True,
+                                       "show_notifications": False,
+                                       "orphan_retention_days": 30,
+                                       "ui_language": "en-US"}), \
+            patch.object(daemon, "_sync_libraries",
+                         return_value=LibraryConfig([_lib("smb://m/")])), \
+            patch.object(daemon, "acquire_scan_lock", return_value=True), \
+            patch.object(daemon, "release_scan_lock"), \
+            patch.object(daemon, "get_int_setting", return_value=24), \
+            patch.object(daemon, "is_setup_complete", return_value=True), \
+            patch.object(daemon.xbmc, "getCondVisibility", return_value=False), \
+            patch("resources.lib.data.kodi.get_all_items", return_value=[]), \
+            patch("resources.lib.data.kodi.newest_episode_dates", return_value={}), \
+            patch("resources.lib.data.kodi.get_show_ids",
+                  side_effect=KodiQueryError("rpc")) as shows, \
+            patch.object(daemon.log, "exception") as log_exc:
+        daemon.run()
+
+    shows.assert_called_once_with()
+    assert run.call_count == 1
+    assert "service.scan_failed" in [c.kwargs.get("event") for c in log_exc.call_args_list]
+    assert monitor.cleared == 0
+    tracker.mark_cycle_complete.assert_not_called()
 
 
 def _complete_stats(aborted=False, tmdb_answered=True, tvdb_answered=True,
@@ -1254,7 +1307,7 @@ def test_conversion_does_not_change_fingerprints(
 
 
 def test_item_in_a_library_without_old_entry_is_scanned_after_conversion(
-        kodi_stubs, addon_data, tmp_path):
+        kodi_stubs, kodi_shows, addon_data, tmp_path):
     from resources.lib.data.nfo import NO_NFO
     from resources.lib.data.tracker import TrackerDB
 
@@ -1285,7 +1338,7 @@ def test_item_in_a_library_without_old_entry_is_scanned_after_conversion(
     assert update.call_args.kwargs == {"plot": "Ein Film"}
 
 
-def test_prune_keeps_items_of_excluded_library(kodi_stubs, tmp_path):
+def test_prune_keeps_items_of_excluded_library(kodi_stubs, kodi_shows, tmp_path):
     from resources.lib.data.identity import compute_identity
     from resources.lib.data.tracker import TrackerDB
 
