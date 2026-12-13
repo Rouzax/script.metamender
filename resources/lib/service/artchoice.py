@@ -75,6 +75,7 @@ from resources.lib.engine.scan import (
     item_title,
 )
 from resources.lib.engine.scanctx import kodi_form
+from resources.lib.engine.showkeys import ShowContext
 from resources.lib.providers.languages import tmdb_language
 from resources.lib.service import details
 from resources.lib.service.artfetch import (
@@ -103,9 +104,9 @@ CANCELLED = "cancelled"
 SCAN_RUNNING = "scan_running"
 # The slot's image or the item's identity changed since the picker opened.
 CHANGED = "changed"
-# The item has no tracker key (a season of a show without a TMDB id, a set
-# left alone with no history row): a lock would be a row every such item
-# shares.
+# The item has no tracker key (a season of a show without a TMDB id, an
+# episode of a show Kodi does not list, a set left alone with no history
+# row): a lock would be a row every such item shares.
 NO_IDENTITY = "no_identity"
 # The chosen URL is not on TMDB's or fanart.tv's image host.
 NOT_USABLE = "not_usable"
@@ -143,11 +144,11 @@ def _reread_keys(
     whose rows belong to the other entry (Details offers no pick there)."""
     if opened.media_type is SET:
         return details._enrich_set(tracker, details._load_libraries(), item, opened.kodi_id)
-    show_id_map: dict[int, str] = {}
+    show_contexts: dict[int, ShowContext] = {}
     if opened.media_type is SEASON:
-        show_id_map = details._enrich_season(item)
+        show_contexts = details._enrich_season(tracker, item)
     identity, scan_identity, second_entry = details._read_identity(
-        tracker, opened.media_type, item, opened.kodi_id, show_id_map)
+        tracker, opened.media_type, item, opened.kodi_id, show_contexts)
     if second_entry:
         return None
     return identity, scan_identity
@@ -328,7 +329,7 @@ def _show_seasons(item: dict[str, Any]) -> list[int]:
     fanart.tv season poster tie-break, as the scan reads them; [] when Kodi
     does not answer."""
     try:
-        seasons = kodi.get_seasons_for_scan({}, tvshowid=int(item.get("tvshowid", -1)))
+        seasons = kodi.get_seasons_for_scan({}, tvshowid=int(item.get("tvshowid") or -1))
     except KodiQueryError:
         return []
     number = item.get("season")
@@ -346,11 +347,11 @@ def _gather(media_type: MediaType, kodi_id: int, field: str) -> Union[_Slot, _Re
         return _Refusal(CHANGED, _ITEM_NOT_FOUND)
     settings = details._load_settings()
     libraries = details._load_libraries()
-    show_id_map: dict[int, str] = {}
-    if media_type is SEASON:
-        show_id_map = details._enrich_season(item)
     tracker = TrackerDB(details._get_db_path())
     try:
+        show_contexts: dict[int, ShowContext] = {}
+        if media_type is SEASON:
+            show_contexts = details._enrich_season(tracker, item)
         if media_type is SET:
             keys = details._enrich_set(tracker, libraries, item, kodi_id)
             if keys is None:
@@ -358,7 +359,7 @@ def _gather(media_type: MediaType, kodi_id: int, field: str) -> Union[_Slot, _Re
             identity, scan_identity = keys
         else:
             identity, scan_identity, second_entry = details._read_identity(
-                tracker, media_type, item, kodi_id, show_id_map)
+                tracker, media_type, item, kodi_id, show_contexts)
             if second_entry:
                 return _Refusal(NO_IDENTITY, _SECOND_ENTRY)
         if not identity:

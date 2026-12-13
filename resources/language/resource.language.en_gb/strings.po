@@ -1022,10 +1022,6 @@ msgctxt "#32604"
 msgid "You unlocked this field; MetaMender checks it again once the field is switched on in the settings."
 msgstr ""
 
-msgctxt "#32605"
-msgid "The show title was restored, but its episodes' records could not follow it."
-msgstr ""
-
 msgctxt "#32606"
 msgid "This field has no original to restore."
 msgstr ""
@@ -1885,4 +1881,8 @@ msgstr ""
 
 msgctxt "#32820"
 msgid "The original image file is gone, so there is nothing to restore."
+msgstr ""
+
+msgctxt "#32821"
+msgid "Nothing was saved: the item changed since this window opened."
 msgstr ""

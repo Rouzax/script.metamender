@@ -4852,7 +4852,7 @@ class TestExtractIds:
             "fake_key", _make_settings(),
         )
         assert stats["skipped"] == 1
-        assert tracker.get_show_tvdb_map() == {}
+        assert "tvdb" not in tracker.get_show_ids_by_kodi_id().get(7, {})
         assert not mock_fetch.called
         tracker.close()
 

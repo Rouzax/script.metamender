@@ -50,11 +50,12 @@ from resources.lib.engine.maturity import (
     FINAL,
     SKIP_NOT_DUE,
     apply_fallback_recheck,
+    apply_running_show,
     decide_certification,
     decide_field,
 )
 from resources.lib.engine.protect import fingerprint, is_blank
-from resources.lib.engine.scan import blanked, content_age_days
+from resources.lib.engine.scan import blanked, content_age_days, running_show
 from resources.lib.engine.scanctx import (
     LANGUAGE_FIELDS,
     RATING_FIELDS,
@@ -267,8 +268,9 @@ def _value_text(field: str, item: dict[str, Any]) -> str:
 
 
 def _decision(field: str, fs: dict[str, Any], age: int | None, today: str,
-              threshold: int) -> str:
-    """The scan's maturity decision for the field, as engine/scan.py makes it."""
+              threshold: int, running: bool) -> str:
+    """The scan's maturity decision for the field, as engine/scan.py makes it.
+    ``running``: scan.running_show for the item."""
     count = int(fs.get("fetch_count") or 0)
     from_fallback = bool(fs.get("from_fallback"))
     checks = int(fs.get("fallback_checks") or 0)
@@ -276,16 +278,19 @@ def _decision(field: str, fs: dict[str, Any], age: int | None, today: str,
     if field == "mpaa":
         return decide_certification(count, from_fallback, checks, next_retry, today)
     base = decide_field(age, count, next_retry, today, threshold)
-    return apply_fallback_recheck(base, from_fallback, checks, next_retry, today)
+    return apply_running_show(
+        apply_fallback_recheck(base, from_fallback, checks, next_retry, today),
+        running, next_retry,
+    )
 
 
 def _settled(field: str, fs: dict[str, Any], age: int | None, today: str,
-             threshold: int) -> bool:
+             threshold: int, running: bool) -> bool:
     """Not sampled again: FINAL, or answered with no date left to sample on
     (the refetch schedule ran out and the content has no release date)."""
     if int(fs.get("fetch_count") or 0) == 0:
         return False
-    decision = _decision(field, fs, age, today, threshold)
+    decision = _decision(field, fs, age, today, threshold, running)
     return decision == FINAL or (decision == SKIP_NOT_DUE and not fs.get("next_retry"))
 
 
@@ -313,6 +318,7 @@ def _field_row(
     count = int(fs.get("fetch_count") or 0)
     source = fs.get("source")
     age = content_age_days(item, media_type, today)
+    running = running_show(item, media_type, age, threshold)
     current = item.get(field)
     mine = holds_written_value(field, current, fs, entry)
     written = entry.get("written_fp") or fs.get("written_value")
@@ -322,12 +328,12 @@ def _field_row(
     written_blank = blank and written == fingerprint(kodi_form(current))
     # MetaMender wrote this field once, but Kodi now holds something else.
     changed = not rating and not mine and bool(written) and not written_blank
-    decision = _decision(field, fs, age, today, threshold)
+    decision = _decision(field, fs, age, today, threshold, running)
     # Kodi lost a settled field's MetaMender value: the scan fills it again
     # (scan.blanked), so it is not settled.
     refill = (managed and not locked and count > 0 and decision == FINAL
               and blanked(item, field, fs))
-    settled = not refill and _settled(field, fs, age, today, threshold)
+    settled = not refill and _settled(field, fs, age, today, threshold, running)
     checked = count > 0 or reason in (REASON_NOTHING, REASON_UNCHECKED)
     # An unlock leaves the "locked" (or art "changed outside") reason until
     # the next scan records one,

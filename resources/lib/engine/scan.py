@@ -394,6 +394,16 @@ def age_date(item: dict[str, Any], media_type: MediaType) -> str:
     return str(item.get(media_type.date_field) or "")
 
 
+def running_show(
+    item: dict[str, Any], media_type: MediaType, age: int | None, threshold: int
+) -> bool:
+    """A show still airing, young by its newest episode (``age`` from
+    content_age_days): a field it was left without a next sample date is
+    due again (maturity.apply_running_show)."""
+    return (media_type is TVSHOW and _full_date(item.get("age_date"))
+            and age is not None and age < threshold)
+
+
 def content_age_days(
     item: dict[str, Any], media_type: MediaType, today: str
 ) -> int | None:
@@ -2271,12 +2281,7 @@ def run_scan(
         age = content_age_days(item, media_type, today)
         fs_map = tracker.get_field_status_map(media_type.name, identity)
         threshold = settings.get("stale_threshold_days", 365)
-        # A show still airing, young by its newest episode: a field it was
-        # left without a next sample date is due again (apply_running_show).
-        running = (
-            media_type is TVSHOW and _full_date(item.get("age_date"))
-            and age is not None and age < threshold
-        )
+        running = running_show(item, media_type, age, threshold)
 
         fields = item_fields(candidates, media_type, identity)
         # A locked field is the user's: never fetched, written or sampled,

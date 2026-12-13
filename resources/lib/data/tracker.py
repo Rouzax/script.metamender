@@ -11,8 +11,6 @@ Logging:
         - tracker.attempt (DEBUG): Retry attempt recorded
         - tracker.exhausted (INFO): Item marked as exhausted
         - tracker.field_update (DEBUG): Field status changed
-        - tracker.rekey_commit_deferred (WARNING): An episode re-key is
-          complete but its commit failed; the caller's next commit writes it
         - tracker.episode_key_adopted (DEBUG): An episode's row moved to its
           new key
         - tracker.episode_key_unmatched (DEBUG): Several rows could be the
@@ -36,10 +34,6 @@ log = get_logger('tracker')
 # A missing value means no cycle has ever been opened, which begin_cycle treats
 # as "not interrupted" so the first run starts fresh.
 _CYCLE_COMPLETE_KEY = "cycle_complete"
-
-# The part of an episode identity after its show title (see compute_identity
-# and the scan's duplicate key "<identity>|<file>").
-_EPISODE_SUFFIX = re.compile(r"S\d{2,}E\d{2,}(\|.*)?$")
 
 # The season and episode numbers at the end of an episode key's base (the
 # identity before any "|<file>").
@@ -469,66 +463,6 @@ class TrackerDB:
             media_type=media_type, identity=identity, old_identity=old,
         )
         return old
-
-    def rename_show_episodes(self, old_title: str, new_title: str) -> int | None:
-        """Re-key a show's episode rows after the details window restored a
-        show's original title.
-
-        An episode is keyed "<show title> SxxEyy" (with "|<file>" for a
-        duplicate), so a new show title would otherwise orphan every episode
-        row and restart its clocks. A row whose new key is already taken keeps
-        its old one. Returns the number of rows renamed, or None when the
-        re-key failed, so the caller can tell the user that the episodes
-        lost their rows. A failed re-key is undone (see _undo_savepoint), so
-        none of it is committed later. A failure of only the final commit
-        is not a failed re-key: the complete renames stay pending with the
-        caller's transaction, which its next commit writes.
-        """
-        prefix = old_title + " "
-        rows = self._conn.execute(
-            "SELECT id, identity FROM items WHERE media_type = 'episode' "
-            "AND substr(identity, 1, ?) = ?",
-            (len(prefix), prefix),
-        ).fetchall()
-        renamed = 0
-        try:
-            # A savepoint opens a transaction when none is pending, so the
-            # renames and the commit below stay one unit either way.
-            self._conn.execute("SAVEPOINT rekey")
-            for row in rows:
-                rest = row["identity"][len(prefix):]
-                if not _EPISODE_SUFFIX.match(rest):
-                    continue
-                new_identity = new_title + " " + rest
-                if self._get_item_id("episode", new_identity) is not None:
-                    continue
-                self._conn.execute(
-                    "UPDATE items SET identity = ? WHERE id = ?", (new_identity, row["id"]),
-                )
-                self._move_keep("episode", row["identity"], new_identity)
-                renamed += 1
-            self._conn.execute("RELEASE rekey")
-        except sqlite3.Error:
-            log.exception(
-                "Failed to re-key episode rows", event="tracker.error",
-                old_title=old_title, new_title=new_title,
-            )
-            self._undo_savepoint("rekey")
-            return None
-        try:
-            self._conn.commit()
-        except sqlite3.Error:
-            log.warning(
-                "Episode re-key not committed yet, left for the next commit",
-                event="tracker.rekey_commit_deferred", old_title=old_title,
-                new_title=new_title, renamed=renamed,
-            )
-        log.info(
-            "Episode rows re-keyed after a show title change",
-            event="tracker.episodes_renamed", old_title=old_title,
-            new_title=new_title, renamed=renamed,
-        )
-        return renamed
 
     def adoptable_episode_key(
         self, identity: str, kodi_id: Any, file_path: str, sole: bool = False
@@ -1606,37 +1540,6 @@ class TrackerDB:
     def rollback(self) -> None:
         """Drop the current transaction's uncommitted writes."""
         self._conn.rollback()
-
-    def get_show_id_map(self) -> dict[int, str]:
-        """Map a TV show's Kodi id to its show-level TMDB ID.
-
-        Built from the tvshow items recorded during the show scan so the
-        episode scan can resolve the correct show TMDB ID for season lookups.
-        Keyed by Kodi id (an episode's ``tvshowid``), not title, because
-        distinct shows can share a title.
-        """
-        show_map: dict[int, str] = {}
-        cursor = self._conn.execute(
-            "SELECT kodi_id, tmdb_id FROM items "
-            "WHERE media_type = 'tvshow' AND tmdb_id IS NOT NULL "
-            "AND kodi_id IS NOT NULL"
-        )
-        for row in cursor.fetchall():
-            show_map[row["kodi_id"]] = row["tmdb_id"]
-        return show_map
-
-    def get_show_tvdb_map(self) -> dict[int, str]:
-        """Map a TV show's Kodi id to its TVDB series ID.
-
-        The episode scan needs the series ID to fetch a show's episode list
-        from TVDB; Kodi stores it only on the show, not on its episodes.
-        """
-        cursor = self._conn.execute(
-            "SELECT kodi_id, tvdb_id FROM items "
-            "WHERE media_type = 'tvshow' AND tvdb_id IS NOT NULL "
-            "AND kodi_id IS NOT NULL"
-        )
-        return {row["kodi_id"]: row["tvdb_id"] for row in cursor.fetchall()}
 
     def get_show_ids_by_kodi_id(self) -> dict[int, dict[str, str]]:
         """Kodi id -> the ids MetaMender recorded for that TV show.

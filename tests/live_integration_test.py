@@ -45,7 +45,8 @@ sys.path.insert(0, PROJECT_ROOT)
 # xbmc.executeJSONRPC is patched to proxy to real Kodi via HTTP,
 # so the scan engine can read from and write to the live instance.
 import json as _json  # noqa: E402
-from unittest.mock import MagicMock  # noqa: E402
+from contextlib import nullcontext  # noqa: E402
+from unittest.mock import MagicMock, patch  # noqa: E402
 
 _xbmc_stub = MagicMock()
 
@@ -255,30 +256,65 @@ def _libraries(fields: Any, settings: Dict[str, Any], language: str = "en-US",
     ])
 
 
+ShowIds = Optional[Dict[int, Dict[str, str]]]
+
+
+def kodi_show_ids(show_ids: ShowIds) -> Any:
+    """Kodi's show listing with ``show_ids`` replacing the uniqueid maps of
+    the shows it names, so a scenario decides which ids a show's context
+    (engine/showkeys.py) and so its episodes' keys and lookups start from.
+    None leaves Kodi's listing alone."""
+    if show_ids is None:
+        return nullcontext()
+    from resources.lib.data import kodi
+    real = kodi.get_show_ids
+
+    def listing(tvshowid: Optional[int] = None) -> Dict[int, Dict[str, Any]]:
+        shows = real(tvshowid)
+        for show_id, uniqueid in show_ids.items():
+            if show_id in shows:
+                shows[show_id] = dict(shows[show_id], uniqueid=dict(uniqueid))
+        return shows
+
+    return patch.object(kodi, "get_show_ids", side_effect=listing)
+
+
+def episode_identity(tracker: Any, item: Dict[str, Any], show_ids: ShowIds = None) -> str:
+    """The key a scan with the same ``show_ids`` keeps the episode under."""
+    from resources.lib.data.media_types import EPISODE
+    from resources.lib.engine.showkeys import load_show_contexts
+    tvshowid = int(item.get("tvshowid") or -1)
+    with kodi_show_ids(show_ids):
+        context = load_show_contexts(tracker, [tvshowid]).get(tvshowid)
+    if context is None:
+        return ""
+    return compute_identity(dict(item, show_key=context.show_key), EPISODE)
+
+
 def run_targeted_scan(
     media_type: Any,
     items: List[Dict[str, Any]],
     tracker: Any,
-    show_id_map: Optional[Dict[str, str]] = None,
+    show_ids: ShowIds = None,
     enabled_fields: Optional[Any] = None,
 ) -> Dict[str, Any]:
     from resources.lib.engine.scan import run_scan
     settings = _default_settings()
-    return run_scan(
-        media_type=media_type,
-        tracker=tracker,
-        libraries=_libraries(
-            _ALL_FIELDS if enabled_fields is None else enabled_fields, settings),
-        tmdb_api_key=TMDB_KEY,
-        settings=settings,
-        items=items,
-        show_id_map=show_id_map,
-    )
+    with kodi_show_ids(show_ids):
+        return run_scan(
+            media_type=media_type,
+            tracker=tracker,
+            libraries=_libraries(
+                _ALL_FIELDS if enabled_fields is None else enabled_fields, settings),
+            tmdb_api_key=TMDB_KEY,
+            settings=settings,
+            items=items,
+        )
 
 
 def run_scan_with_settings(
     media_type, items, tracker,
-    show_id_map=None,
+    show_ids=None,
     rating_source=0,
     text_source_order=0,
     imdb_ready=None,
@@ -299,17 +335,17 @@ def run_scan_with_settings(
         refetch_schedule=refetch_schedule,
         stale_threshold_days=stale_threshold_days,
     )
-    return run_scan(
-        media_type=media_type,
-        tracker=tracker,
-        libraries=_libraries(
-            _ALL_FIELDS if enabled_fields is None else enabled_fields, settings, language),
-        tmdb_api_key=TMDB_KEY,
-        settings=settings,
-        items=items,
-        show_id_map=show_id_map,
-        reset=reset,
-    )
+    with kodi_show_ids(show_ids):
+        return run_scan(
+            media_type=media_type,
+            tracker=tracker,
+            libraries=_libraries(
+                _ALL_FIELDS if enabled_fields is None else enabled_fields, settings, language),
+            tmdb_api_key=TMDB_KEY,
+            settings=settings,
+            items=items,
+            reset=reset,
+        )
 
 
 def find_by_title(method, key, title, props):
@@ -495,12 +531,12 @@ def test_3_episode_title_replacement(t):
     cleared = get_episode(2)
     t.check("title set to placeholder", cleared["title"] == "Episode 2")
 
-    # Scan with show_id_map
+    # Scan with the show's TMDB id
     tmp = tempfile.mkdtemp(dir=_SCRATCH)
     tracker = make_tracker(tmp)
     item = get_episode(2)
-    show_map = {item["tvshowid"]: "157744"}
-    stats = run_targeted_scan(EPISODE, [item], tracker, show_id_map=show_map)
+    show_ids = {item["tvshowid"]: {"tmdb": "157744"}}
+    stats = run_targeted_scan(EPISODE, [item], tracker, show_ids=show_ids)
     t.check("processed", stats["processed"] >= 1)
     t.check("updated", stats["updated"] >= 1)
 
@@ -537,8 +573,8 @@ def test_4_episode_title_not_replaced(t):
     tmp = tempfile.mkdtemp(dir=_SCRATCH)
     tracker = make_tracker(tmp)
     item = get_episode(1723)
-    show_map = {item["tvshowid"]: "66023"}
-    run_targeted_scan(EPISODE, [item], tracker, show_id_map=show_map)
+    show_ids = {item["tvshowid"]: {"tmdb": "66023"}}
+    run_targeted_scan(EPISODE, [item], tracker, show_ids=show_ids)
 
     after = get_episode(1723)
     t.check("title unchanged", after["title"] == "Episode 1",
@@ -1154,9 +1190,9 @@ def test_18_tmdb_episode_matching(t):
         tmp = tempfile.mkdtemp(dir=_SCRATCH)
         tracker = make_tracker(tmp)
         item = get_episode(2)
-        show_map = {item["tvshowid"]: "157744"}
+        show_ids = {item["tvshowid"]: {"tmdb": "157744"}}
         stats = run_scan_with_settings(EPISODE, [item], tracker,
-                                       show_id_map=show_map)
+                                       show_ids=show_ids)
 
         t.check("processed", stats["processed"] >= 1)
         t.check("updated", stats["updated"] >= 1,
@@ -1196,15 +1232,16 @@ def test_20_tvdb_only_episode_skipped(t):
             "ids: {}".format(ids))
 
     orig_rating = ep["rating"]
-    title_key = "{} S{:02d}E{:02d}".format(
-        ep.get("showtitle", ""), ep.get("season", 0), ep.get("episode", 0))
 
     tmp = tempfile.mkdtemp(dir=_SCRATCH)
     tracker = make_tracker(tmp)
     item = get_episode(6098)
+    # The show unresolved: its context has no ids.
+    unresolved = {item["tvshowid"]: {}}
+    episode_key = episode_identity(tracker, item, unresolved)
 
     # Scan 1: processed, every field transient
-    stats = run_scan_with_settings(EPISODE, [item], tracker, show_id_map={})
+    stats = run_scan_with_settings(EPISODE, [item], tracker, show_ids=unresolved)
     t.check("processed, nothing written", stats["processed"] >= 1 and stats["updated"] == 0,
             "processed={} updated={}".format(stats["processed"], stats["updated"]))
 
@@ -1215,14 +1252,14 @@ def test_20_tvdb_only_episode_skipped(t):
     # Scan 2: reset cycle, same result
     tracker.start_new_cycle()
     item = get_episode(6098)
-    stats2 = run_scan_with_settings(EPISODE, [item], tracker, show_id_map={})
+    stats2 = run_scan_with_settings(EPISODE, [item], tracker, show_ids=unresolved)
     t.check("second scan: still nothing written", stats2["updated"] == 0,
             "updated={}".format(stats2["updated"]))
 
     # No fetch_count rows should exist (item was never fetched)
-    tracker_item = tracker.get_item("episode", title_key)
+    tracker_item = tracker.get_item("episode", episode_key)
     if tracker_item:
-        fs = tracker.get_field_status("episode", title_key, "plot")
+        fs = tracker.get_field_status("episode", episode_key, "plot")
         count = (fs.get("fetch_count") or 0) if fs else 0
         t.check("fetch_count stays at 0 (never fetched)",
                 count == 0,
@@ -1252,7 +1289,7 @@ def test_21_tvmaze_only_episode(t):
     tmp = tempfile.mkdtemp(dir=_SCRATCH)
     tracker = make_tracker(tmp)
     item = get_episode(6190)
-    stats = run_scan_with_settings(EPISODE, [item], tracker, show_id_map={})
+    stats = run_scan_with_settings(EPISODE, [item], tracker, show_ids={item["tvshowid"]: {}})
 
     t.check("skipped (tvmaze not recognized)", stats["skipped"] >= 1,
             "skipped={}, processed={}".format(stats["skipped"], stats["processed"]))
@@ -1281,7 +1318,7 @@ def test_22_nfo_episode_skip(t):
     tmp = tempfile.mkdtemp(dir=_SCRATCH)
     tracker = make_tracker(tmp)
     item = get_episode(5046)
-    stats = run_scan_with_settings(EPISODE, [item], tracker, show_id_map={})
+    stats = run_scan_with_settings(EPISODE, [item], tracker, show_ids={item["tvshowid"]: {}})
 
     t.check("skipped", stats["skipped"] >= 1,
             "skipped={}, processed={}".format(stats["skipped"], stats["processed"]))
@@ -1660,9 +1697,9 @@ def test_29_episode_provider_logs(t):
             tmp = tempfile.mkdtemp(dir=_SCRATCH)
             tracker = make_tracker(tmp)
             item = get_episode(4311)
-            show_map = {item["tvshowid"]: "82728"}
+            show_ids = {item["tvshowid"]: {"tmdb": "82728"}}
             run_scan_with_settings(EPISODE, [item], tracker,
-                                   show_id_map=show_map)
+                                   show_ids=show_ids)
             tracker.close()
 
         season_lines = logs.find("event=tmdb.season")
@@ -1745,16 +1782,16 @@ def test_30_log_consistency(t):
 # Test 32: Show ID map mismatch (IMDb fallback)
 # ---------------------------------------------------------------------------
 
-def test_32_show_id_map_mismatch(t):
+def test_32_show_without_tmdb_id(t):
     # type: (TestResult) -> None
-    """An episode whose show is missing from show_id_map is transient.
+    """An episode whose show's context has no TMDB id is transient.
 
     Without its show's TMDB id the episode cannot be looked up, which says
     nothing about the episode: nothing is written and the clock stays put.
     """
     from resources.lib.data.media_types import EPISODE
 
-    print("\n--- Test 32: Show ID map mismatch (1923 S01E01, id:1) ---")
+    print("\n--- Test 32: Show without a TMDB id (1923 S01E01, id:1) ---")
 
     ep = get_episode(1)
     orig_plot = ep["plot"]
@@ -1763,9 +1800,9 @@ def test_32_show_id_map_mismatch(t):
     try:
         tracker = make_tracker(tempfile.mkdtemp(dir=_SCRATCH))
         item = get_episode(1)
-        wrong_map = {item["tvshowid"] + 100000: "157744"}
+        no_tmdb = {item["tvshowid"]: {}}
         stats = run_scan_with_settings(EPISODE, [item], tracker,
-                                       show_id_map=wrong_map,
+                                       show_ids=no_tmdb,
                                        enabled_fields=frozenset({"plot"}))
 
         after = get_episode(1)
@@ -1775,7 +1812,8 @@ def test_32_show_id_map_mismatch(t):
                 "updated={}".format(stats["updated"]))
         t.check("no error counted", stats["errors"] == 0,
                 "errors={}".format(stats["errors"]))
-        field = tracker.get_field_status("episode", compute_identity(item, EPISODE), "plot")
+        field = tracker.get_field_status(
+            "episode", episode_identity(tracker, item, no_tmdb), "plot")
         count = (field.get("fetch_count") or 0) if field else 0
         t.check("fetch_count not advanced", count == 0, "fetch_count={}".format(count))
         tracker.close()
@@ -2005,7 +2043,7 @@ ALL_TESTS = [
     ("28", "Scan lifecycle logs", test_28_scan_lifecycle_logs),
     ("29", "Episode provider logs", test_29_episode_provider_logs),
     ("30", "Log consistency", test_30_log_consistency),
-    ("32", "Show ID map mismatch", test_32_show_id_map_mismatch),
+    ("32", "Show without a TMDB id", test_32_show_without_tmdb_id),
     ("33", "SKIP_NOT_DUE gate", test_33_skip_not_due),
     ("34", "Resume interrupted scan", test_34_resume_interrupted_scan),
 ]

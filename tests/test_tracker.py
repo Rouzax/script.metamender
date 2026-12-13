@@ -471,25 +471,6 @@ def test_upsert_none_id_keeps_stored_id(tmp_path):
     assert row["tmdb_id"] == "123" and row["tvdb_id"] == "80767" and row["kodi_id"] == 7
 
 
-def test_show_id_map_keyed_by_kodi_id_survives_same_title(tmp_path):
-    tracker = TrackerDB(str(tmp_path / "t.db"))
-    tracker.upsert_item("tvshow", "a", title="The Office", kodi_id=1, tmdb_id="2316")
-    tracker.upsert_item("tvshow", "b", title="The Office", kodi_id=2, tmdb_id="2996")
-    result = tracker.get_show_id_map()
-    tracker.close()
-    assert result == {1: "2316", 2: "2996"}
-
-
-def test_show_tvdb_map_keyed_by_kodi_id(tmp_path):
-    tracker = TrackerDB(str(tmp_path / "t.db"))
-    tracker.upsert_item("tvshow", "a", title="A", kodi_id=1, tvdb_id="71663")
-    tracker.upsert_item("tvshow", "b", title="B", kodi_id=2, tmdb_id="2996")
-    tracker.upsert_item("episode", "c", title="C", kodi_id=3, tvdb_id="349232")
-    result = tracker.get_show_tvdb_map()
-    tracker.close()
-    assert result == {1: "71663"}
-
-
 def test_ids_checked_stored_and_kept(tmp_path):
     tracker = TrackerDB(str(tmp_path / "t.db"))
     tracker.upsert_item("tvshow", "a", title="A", kodi_id=1, ids_checked="2026-11-01")

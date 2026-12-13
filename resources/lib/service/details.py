@@ -13,8 +13,10 @@ Logging:
           (cause=lock: the lock could not be saved; cause=kodi: Kodi refused)
         - details.restore_gone (INFO): The local file a pick replaced is
           gone, nothing restored
-        - details.rekey_failed (WARNING): A show title was restored but its
-          episode rows could not be re-keyed to it
+        - details.decorate_failed (WARNING): A show's newest episode date
+          could not be read; its age counts from its first air date
+        - details.identity_changed (INFO): Keep or Unlock wrote nothing, a
+          scan moved the item's row to another key since the window opened
         - details.unlocked (INFO): only once the unlock is committed
         - details.error (ERROR): Reading the item or a window action raised
 """
@@ -56,6 +58,7 @@ from resources.lib.engine.sets import (
     describe_set,
     user_moved,
 )
+from resources.lib.engine.showkeys import ShowContext, context_for, load_show_contexts
 from resources.lib.service import actions
 from resources.lib.service.actions import _init_logging
 from resources.lib.service.daemon import (
@@ -65,7 +68,7 @@ from resources.lib.service.daemon import (
 )
 from resources.lib.service.lock import acquire_scan_lock, release_scan_lock
 from resources.lib.ui.setup_window import language_name
-from resources.lib.utils import get_logger, lang, notify
+from resources.lib.utils import KodiQueryError, get_logger, lang, notify
 
 if TYPE_CHECKING:
     from resources.lib.ui.details_model import DetailRow
@@ -88,7 +91,6 @@ CHANGED = "changed"
 NOT_RESTORABLE = "not_restorable"
 LOCK_FAILED = "lock_failed"
 FAILED = "failed"
-EPISODES_NOT_MOVED = "episodes_not_moved"
 ORIGINAL_GONE = "original_gone"
 
 
@@ -129,10 +131,11 @@ def restore_field(
     RESTORED, NOT_RESTORABLE (a rating field, nothing written), CHANGED
     (nothing written), LOCK_FAILED (nothing written), FAILED (Kodi refused
     the write; the lock is put back as it was), ORIGINAL_GONE (the local
-    file a pick replaced no longer exists; nothing written) or
-    EPISODES_NOT_MOVED (a show title was restored, but its episode rows
-    keep the old key and start over at the next scan). Provenance is left
-    alone: the field now holds the original, not a value MetaMender wrote.
+    file a pick replaced no longer exists; nothing written). Provenance is
+    left alone: the field now holds the original, not a value MetaMender
+    wrote. A restored show title moves no episode row: episodes are keyed
+    on their show's ids, and a show with none is followed by the next
+    scan (TrackerDB.adopt_episode_key).
     """
     if field in RESTORABLE_EXCLUDED:
         return NOT_RESTORABLE
@@ -173,22 +176,7 @@ def restore_field(
             _save_lock(tracker, media_type, identity, field, False)
         return FAILED
     tracker.record_field_reason(media_type.name, identity, field, REASON_LOCKED)
-    if media_type.name == "tvshow" and field == "title" and current_title and original:
-        # Episodes are keyed on their show's title, as after a scan's title
-        # write; without the re-key they lose their rows and locks. It
-        # commits the reason with it.
-        if tracker.rename_show_episodes(current_title, str(original)) is None:
-            # The tracker undid the partial re-key; the reason is still
-            # pending, and losing it costs only the displayed reason.
-            _commit_reason(tracker, media_type, identity, field)
-            log.warning(
-                "Original restored, but the episode rows kept the old show title",
-                event="details.rekey_failed", identity=identity,
-                media_type=media_type.name, field=field,
-            )
-            return EPISODES_NOT_MOVED
-    else:
-        _commit_reason(tracker, media_type, identity, field)
+    _commit_reason(tracker, media_type, identity, field)
     log.info(
         "Original restored and field locked",
         event="details.restored", identity=identity,
@@ -315,26 +303,87 @@ class DetailsView:
     rows: list[DetailRow]
 
 
+def _decorate(
+    tracker: TrackerDB, media_type: MediaType, item: dict[str, Any],
+    show_contexts: dict[int, ShowContext],
+) -> None:
+    """Give the item what the scan puts on it before computing its identity
+    and age: an episode its ``show_key`` from its show's context (none when
+    Kodi does not list the show, so it has no identity), a show its newest
+    episode date (``age_date``). A failed show context read raises
+    KodiQueryError: no other key is the scan's. A failed newest-episode
+    read leaves the show's age to its first air date, as in the scan."""
+    if media_type is EPISODE:
+        context = context_for(tracker, show_contexts, int(item.get("tvshowid") or -1))
+        if context is None:
+            item.pop("show_key", None)
+        else:
+            item["show_key"] = context.show_key
+    elif media_type is TVSHOW:
+        tvshowid = int(item.get("tvshowid") or -1)
+        try:
+            newest = kodi.newest_episode_dates(tvshowid).get(tvshowid)
+        except KodiQueryError:
+            log.warning("Newest episode date unavailable, the show ages from its first air date",
+                        event="details.decorate_failed", tvshowid=tvshowid)
+            return
+        if newest:
+            item["age_date"] = newest
+
+
+def _holder_identity(
+    tracker: TrackerDB, media_type: MediaType, other: dict[str, Any],
+    show_contexts: dict[int, ShowContext],
+) -> str | None:
+    """The identity the row's recorded Kodi entry computes, given its show's
+    ids as the scan's _cached_lookup gives them; None when its show cannot
+    be read, which counts as Kodi not answering."""
+    tvshowid = int(other.get("tvshowid") or -1)
+    if media_type is SEASON:
+        context = show_contexts.get(tvshowid)
+        other["show_tmdb_id"] = context.tmdb if context is not None else None
+    elif media_type is EPISODE:
+        try:
+            context = context_for(tracker, show_contexts, tvshowid)
+        except KodiQueryError:
+            return None
+        if context is None:
+            return None
+        other["show_key"] = context.show_key
+    return compute_identity(other, media_type)
+
+
 def _read_identity(
     tracker: TrackerDB, media_type: MediaType, item: dict[str, Any], kodi_id: int,
-    show_id_map: dict[int, str],
+    show_contexts: dict[int, ShowContext],
 ) -> tuple[str, str, bool]:
     """(the key the item's rows are under now, the key the scan uses, whether
     the item is a second Kodi entry for a file whose other entry holds the
     row), found the way scan._resolve_identity finds them but without its
     writes: opening the window must change nothing, so a row the next scan
     would adopt is read under its current identity. The two keys differ only
-    for such a row.
+    for such a row. An episode's row is found as adopt_episode_key would
+    move it, without the full-scan exception or the replaced-file fallback,
+    which need the scan's listing.
 
-    The row's recorded Kodi id is asked about with lookup_item: a gone entry
-    (a re-add) is an expected answer, not a warning. When Kodi does not
-    answer, the row is read as the item's own."""
+    The item is decorated first (_decorate), so its key and age are the
+    scan's. ``show_contexts`` holds the shows already read and takes any
+    the holder's needs. The row's recorded Kodi id is asked about with
+    lookup_item: a gone entry (a re-add) is an expected answer, not a
+    warning. When Kodi does not answer, or the holder episode's show cannot
+    be read, the row is read as the item's own."""
+    _decorate(tracker, media_type, item, show_contexts)
     identity = compute_identity(item, media_type)
     if not identity:
-        # A season of a show with no TMDB id: the scan skips it, so it has no row.
+        # A season of a show with no TMDB id, an episode of a show Kodi does
+        # not list: the scan skips it, so it has no row.
         return "", "", False
     file_path = item.get("file", "")
     own = "{}|{}".format(identity, file_path)
+    if media_type is EPISODE:
+        adoptable = tracker.adoptable_episode_key(own, kodi_id, file_path)
+        if adoptable is not None:
+            return adoptable, own, False
     row = tracker.get_item(media_type.name, own)
     row_identity = own
     if row is None:
@@ -342,7 +391,10 @@ def _read_identity(
         # the row stays under the old one until the next scan adopts it.
         # Restore and Unlock on the old identity are carried along by that
         # adoption.
-        adoptable = tracker.adoptable_identity(media_type.name, identity, kodi_id)
+        if media_type is EPISODE:
+            adoptable = tracker.adoptable_episode_key(identity, kodi_id, file_path)
+        else:
+            adoptable = tracker.adoptable_identity(media_type.name, identity, kodi_id)
         if adoptable is not None:
             return adoptable, identity, False
         row = tracker.get_item(media_type.name, identity)
@@ -353,31 +405,30 @@ def _read_identity(
     status, other = kodi.lookup_item(media_type, holder)
     if status == kodi.ITEM_FAILED:
         return row_identity, row_identity, False
-    if other is not None and media_type is SEASON:
-        other["show_tmdb_id"] = show_id_map.get(int(other.get("tvshowid", -1)))
-    if other is not None and compute_identity(other, media_type) == identity:
+    other_identity = (_holder_identity(tracker, media_type, other, show_contexts)
+                      if other is not None else "")
+    if other_identity is None:
+        return row_identity, row_identity, False
+    if other is not None and other_identity == identity:
         if other.get("file") == file_path:
             return row_identity, row_identity, True
         return own, own, False
     return row_identity, row_identity, False
 
 
-def _enrich_season(item: dict[str, Any]) -> dict[int, str]:
+def _enrich_season(tracker: TrackerDB, item: dict[str, Any]) -> dict[int, ShowContext]:
     """Give a season what Kodi does not: its show's folder (which places it in
-    a library) and TMDB and TheTVDB ids, from the tracker's show maps as the
-    scan does (kodi.get_seasons_for_scan). Returns the TMDB map."""
-    tracker = TrackerDB(_get_db_path())
-    try:
-        show_id_map = tracker.get_show_id_map()
-        show_tvdb_map = tracker.get_show_tvdb_map()
-    finally:
-        tracker.close()
-    show_id = int(item.get("tvshowid", -1))
+    a library) and TMDB and TheTVDB ids, from its show's context as the scan
+    lists seasons (kodi.get_seasons_for_scan). Returns the contexts read, for
+    _read_identity. Raises KodiQueryError when Kodi cannot answer."""
+    show_id = int(item.get("tvshowid") or -1)
+    contexts = load_show_contexts(tracker, [show_id])
+    context = contexts.get(show_id)
     show = kodi.get_item_by_id(TVSHOW, show_id)
     item["file"] = str((show or {}).get("file") or "")
-    item["show_tmdb_id"] = show_id_map.get(show_id)
-    item["show_tvdb_id"] = show_tvdb_map.get(show_id)
-    return show_id_map
+    item["show_tmdb_id"] = (context.tmdb or None) if context is not None else None
+    item["show_tvdb_id"] = (context.tvdb or None) if context is not None else None
+    return contexts
 
 
 def _load_libraries() -> LibraryConfig:
@@ -504,13 +555,15 @@ def _heading(media_type: MediaType, item: dict[str, Any]) -> str:
 
 class DetailsSession:
     """One item in the details window: reads it for each view and runs the
-    window's buttons. ``identity`` is the tracker key of the last load."""
+    window's buttons. ``identity`` is the tracker key of the last load, and
+    ``tracked`` whether an items row was under it then."""
 
     def __init__(self, dbtype: str, media_type: MediaType, kodi_id: int) -> None:
         self.dbtype = dbtype
         self.media_type = media_type
         self.kodi_id = kodi_id
         self.identity = ""
+        self.tracked = False
 
     def load(self) -> DetailsView | None:
         """Read the item from Kodi and the tracker; None when it is gone.
@@ -525,11 +578,11 @@ class DetailsSession:
         settings = _load_settings()
         ui_language = settings["ui_language"]
         libraries = _load_libraries()
-        show_id_map: dict[int, str] = {}
-        if self.media_type is SEASON:
-            show_id_map = _enrich_season(item)
+        show_contexts: dict[int, ShowContext] = {}
         tracker = TrackerDB(_get_db_path())
         try:
+            if self.media_type is SEASON:
+                show_contexts = _enrich_season(tracker, item)
             if self.media_type is SET:
                 keys = _enrich_set(tracker, libraries, item, self.kodi_id)
                 if keys is None:
@@ -538,7 +591,7 @@ class DetailsSession:
                 second_entry = False
             else:
                 identity, scan_identity, second_entry = _read_identity(
-                    tracker, self.media_type, item, self.kodi_id, show_id_map)
+                    tracker, self.media_type, item, self.kodi_id, show_contexts)
             if self.media_type is MOVIE:
                 _add_set_move(tracker, item, self.kodi_id)
             item_row = tracker.get_item(self.media_type.name, identity)
@@ -547,6 +600,7 @@ class DetailsSession:
         finally:
             tracker.close()
         self.identity = identity
+        self.tracked = item_row is not None
         file_path = item.get("file", "")
         lib = libraries.for_file(file_path)
         # The item's library settings as the scan uses them. A library that
@@ -624,35 +678,8 @@ class DetailsSession:
                      event="details.locked", action=action, field=row.key)
             notify(lang(32344))  # A scan is already running
             return
-        if action == ACTION_KEEP:
-            tracker = None
-            kept = LOCK_FAILED
-            try:
-                tracker = TrackerDB(_get_db_path())
-                kept = keep_field(tracker, self.media_type, self.identity, row.key)
-            except Exception:
-                log.exception("Keep failed", event="details.error", field=row.key)
-            finally:
-                release_scan_lock()
-                if tracker is not None:
-                    tracker.close()
-            if kept != KEPT:
-                notify(lang(32627))  # Could not save the lock
-            return
-        if action == ACTION_UNLOCK:
-            tracker = None
-            unlocked = False
-            try:
-                tracker = TrackerDB(_get_db_path())
-                unlocked = unlock_field(tracker, self.media_type, self.identity, row.key)
-            except Exception:
-                log.exception("Unlock failed", event="details.error", field=row.key)
-            finally:
-                release_scan_lock()
-                if tracker is not None:
-                    tracker.close()
-            if not unlocked:
-                notify(lang(32596))  # Could not unlock this field
+        if action in (ACTION_KEEP, ACTION_UNLOCK):
+            self._lock_action(row, action == ACTION_KEEP)
             return
         tracker = None
         result = FAILED
@@ -675,12 +702,43 @@ class DetailsSession:
             notify(lang(32606))  # This field has no original to restore
         elif result == ORIGINAL_GONE:
             notify(lang(32820))  # The original image file is gone
-        elif result == EPISODES_NOT_MOVED:
-            notify(lang(32605))  # The episodes' records could not follow
         elif result == LOCK_FAILED:
             notify(lang(32595))  # Could not lock the field, nothing restored
         elif result == FAILED:
             notify(lang(32591))  # Kodi did not accept the restore
+
+    def _lock_action(self, row: DetailRow, keep: bool) -> None:
+        """Keep this value (``keep``) or Unlock; the caller holds the scan
+        lock, released here. A scan may have moved the row the window read
+        to another key since: a lock written under the old key would sit
+        where no row is and no scan reads, so nothing is written and the
+        reload that follows reads the row under its new key. A window that
+        read no row keeps the scan's key, which Keep locks under."""
+        tracker = None
+        moved = done = False
+        try:
+            tracker = TrackerDB(_get_db_path())
+            moved = self.tracked and tracker.get_item(
+                self.media_type.name, self.identity) is None
+            if not moved and keep:
+                done = keep_field(tracker, self.media_type, self.identity, row.key) == KEPT
+            elif not moved:
+                done = unlock_field(tracker, self.media_type, self.identity, row.key)
+        except Exception:
+            log.exception("Keep failed" if keep else "Unlock failed",
+                          event="details.error", field=row.key)
+        finally:
+            release_scan_lock()
+            if tracker is not None:
+                tracker.close()
+        if moved:
+            log.info("The item's row moved since the window opened, nothing saved",
+                     event="details.identity_changed", identity=self.identity,
+                     media_type=self.media_type.name, field=row.key)
+            notify(lang(32821))  # Nothing was saved: the item changed
+        elif not done:
+            # Could not save the lock, so the field is not kept / Could not unlock
+            notify(lang(32627 if keep else 32596))
 
     def choose_image(self, row: DetailRow) -> None:
         """The row's Choose image button: fetch the slot's candidates, show

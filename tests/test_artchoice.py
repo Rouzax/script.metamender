@@ -8,12 +8,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from resources.lib.data.libraries import Library, LibraryConfig
-from resources.lib.data.media_types import MOVIE, SEASON, SET, TVSHOW
+from resources.lib.data.media_types import EPISODE, MOVIE, SEASON, SET, TVSHOW
 from resources.lib.data.nfo import NFO, NO_NFO, UNREACHABLE
 from resources.lib.data.tracker import REASON_LOCKED, TrackerDB
 from resources.lib.engine.art import Poster
 from resources.lib.engine import scan
 from resources.lib.engine.protect import fingerprint
+from resources.lib.engine.showkeys import load_show_contexts
 from resources.lib.service import artchoice, details
 from resources.lib.service.artfetch import SITE_NONE, SITE_OK, Candidates, SiteAnswer
 from resources.lib.service.artchoice import Opened
@@ -21,6 +22,7 @@ from resources.lib.ui import details_model
 from resources.lib.ui.artpicker_model import PickerRow
 from resources.lib.ui.details_model import ACTION_RESTORE, DetailRow
 from tests import test_details_model as model_tests
+from tests.conftest import set_kodi_shows
 
 IDENT = "tmdb:949"
 NOW = "https://image.tmdb.org/t/p/original/now.jpg"
@@ -402,9 +404,10 @@ SEASON_ITEM = {
 SHOW_ITEM = {"tvshowid": 5, "title": "Het gouden uur", "file": "/series/Het gouden uur/"}
 
 
-def test_season_identity_comes_from_its_show(db, db_path, monkeypatch):
-    """A season's identity needs its show's TMDB id from the tracker, as
-    Details reads it on load."""
+def test_season_identity_comes_from_its_show(db, db_path, monkeypatch, kodi_shows):
+    """A season's identity needs its show's TMDB id from its show's context,
+    as Details reads it on load."""
+    set_kodi_shows({5: "250000"}, "Het gouden uur")
     db.upsert_item("tvshow", "tmdb:250000", "Het gouden uur", kodi_id=5, tmdb_id="250000")
     db.commit()
     monkeypatch.setattr(artchoice.details, "_get_db_path", lambda: db_path)
@@ -791,7 +794,8 @@ def test_a_locked_slot_shows_no_pick(picker, db):
     assert not any(r.pick for g in view.groups for r in g.rows)
 
 
-def test_a_season_is_read_through_its_show(picker, db, monkeypatch):
+def test_a_season_is_read_through_its_show(picker, db, monkeypatch, kodi_shows):
+    set_kodi_shows({5: "250000"}, "Het gouden uur")
     db.upsert_item("tvshow", "tmdb:250000", "Het gouden uur", kodi_id=5, tmdb_id="250000",
                    tvdb_id="81189")
     db.commit()
@@ -941,3 +945,74 @@ def test_the_tracker_is_closed_when_releasing_the_lock_raises(picker, monkeypatc
     monkeypatch.setattr(artchoice, "release_scan_lock", release)
     assert _choose() == artchoice.SAVE_FAILED
     assert len(closed) >= 2  # the gather's tracker and the write's
+
+
+# ---------------------------------------------------------------------------
+# Episodes and seasons under the scan's show keys
+# ---------------------------------------------------------------------------
+
+EPISODE_ITEM = {
+    "episodeid": 12, "tvshowid": 5, "title": "Pilot", "showtitle": "Show",
+    "season": 1, "episode": 2, "file": "/series/Show/s01e02.mkv", "thumb": NOW,
+    "uniqueid": {},
+}
+THUMB_ROW = DetailRow("thumb", "Thumb", "art", "", "Thumb", [("", "x")],
+                      ("choose",), image=NOW)
+
+
+def test_pick_on_an_untracked_episode_locks_under_the_scans_key(
+        db, db_path, monkeypatch, kodi_shows):
+    set_kodi_shows({5: "1"}, "Show")
+    monkeypatch.setattr(artchoice.details, "_get_db_path", lambda: db_path)
+    monkeypatch.setattr(artchoice.details, "_load_settings", lambda: {"ui_language": "en-US"})
+    monkeypatch.setattr(artchoice.details, "_load_libraries", lambda: LibraryConfig([]))
+    with patch.object(artchoice.kodi, "get_item_by_id",
+                      side_effect=lambda mt, i, art=True: dict(EPISODE_ITEM)), \
+            patch.object(artchoice.kodi, "update_item", return_value=True):
+        target = artchoice._gather(EPISODE, 12, "thumb")
+        assert target.opened.identity == target.opened.scan_identity == "tmdb:1/S01E02"
+        assert artchoice.write_pick(db, target.opened, CHOSEN, "tmdb") == artchoice.PICKED
+    assert db.get_keep("episode", "tmdb:1/S01E02")["thumb"]["locked"] is True
+    # The next scan reads the same row.
+    item = dict(EPISODE_ITEM, show_key="tmdb:1")
+    contexts = load_show_contexts(db, [5])
+    assert scan._resolve_identity(db, EPISODE, item, 12, contexts, {}).identity == \
+        "tmdb:1/S01E02"
+
+
+def test_pick_on_an_episode_whose_show_kodi_does_not_list_is_refused(
+        picker, db_path, kodi_shows):
+    set_kodi_shows({})
+    picker["item"] = dict(EPISODE_ITEM)
+    before = _table_rows(db_path)
+    assert _choose(EPISODE, 12, THUMB_ROW) == artchoice.NO_IDENTITY
+    assert picker["notes"] == ["not tracked"]
+    assert picker["fetches"] == [] and picker["windows"] == []
+    assert _table_rows(db_path) == before
+
+
+def test_pick_on_an_episode_whose_show_cannot_be_read_fails(
+        picker, db_path, monkeypatch):
+    monkeypatch.setattr(artchoice.kodi, "get_show_ids", MagicMock(
+        side_effect=artchoice.KodiQueryError("no answer")))
+    picker["item"] = dict(EPISODE_ITEM)
+    before = _table_rows(db_path)
+    assert _choose(EPISODE, 12, THUMB_ROW) == artchoice.SAVE_FAILED
+    assert picker["notes"] == ["went wrong"]
+    assert picker["fetches"] == [] and picker["windows"] == []
+    assert _table_rows(db_path) == before
+
+
+def test_a_season_asks_for_the_show_tmdb_id_kodi_holds_now(
+        picker, db, monkeypatch, kodi_shows):
+    db.upsert_item("tvshow", "tmdb:99", "Het gouden uur", kodi_id=5, tmdb_id="99")
+    db.commit()
+    set_kodi_shows({5: "10"}, "Het gouden uur")
+    items = {SEASON: SEASON_ITEM, TVSHOW: SHOW_ITEM}
+    monkeypatch.setattr(artchoice.kodi, "get_item_by_id",
+                        lambda mt, kodi_id, art=False: dict(items[mt]))
+    monkeypatch.setattr(artchoice.kodi, "get_seasons_for_scan", lambda show_id_map, tvshowid: [])
+    picker["row"] = None
+    assert _choose(SEASON, 30) == artchoice.CANCELLED
+    args, _kwargs = picker["fetches"][0]
+    assert args[1].tmdb == "10" and args[1].season == 2
