@@ -73,7 +73,8 @@ Some exceptions:
   newest episode is more than a year old, as for a show that has ended, the
   show is settled.
 - **A show that was already settled before version 1.5.0 and is still
-  airing** is checked at the first scan after the update, then about every
+  airing** is checked at the first scan after the update, or within about three
+  months if it already has a later check planned, then about every
   three months. A show MetaMender first saw when it was already more than a
   year old gets one check after about a month before that.
 - **A season's poster** follows the season's age: the air date of its first

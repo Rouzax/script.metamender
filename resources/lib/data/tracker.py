@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from datetime import date
 from typing import Any, NamedTuple, Optional
@@ -1555,7 +1556,7 @@ class TrackerDB:
             "SELECT kodi_id, identity, tmdb_id, tvdb_id, imdb_id, last_seen "
             "FROM items WHERE media_type = 'tvshow' AND kodi_id IS NOT NULL"
         ).fetchall()
-        held = [int(r["kodi_id"]) for r in rows]
+        held = Counter(int(r["kodi_id"]) for r in rows)
         recorded: dict[int, dict[str, str]] = {}
         for row in rows:
             entry = {"identity": str(row["identity"]),
@@ -1565,7 +1566,7 @@ class TrackerDB:
                 if row[column]:
                     entry[key] = str(row[column])
             recorded[int(row["kodi_id"])] = entry
-        return {k: v for k, v in recorded.items() if held.count(k) == 1}
+        return {k: v for k, v in recorded.items() if held[k] == 1}
 
     def get_tracked_show_ids(self) -> frozenset[int]:
         """Kodi ids of every TV show the tracker knows."""

@@ -52,9 +52,10 @@ Internal:
     (TrackerDB.adopt_episode_key: a row of this file, or a row without a
     file under this Kodi id, ending in the same SxxEyy), moving
     field_keep, art_seen and art_checks in one savepoint; fetch_count,
-    next_retry and field_status values are unchanged. A "<old key>|<file>" row keeps its "|<file>" suffix,
-    except on a full scan when no other listed entry computes the same
-    plain key; a replaced file follows its old plain row as a re-add.
+    next_retry and field_status values are unchanged. A
+    "<old key>|<file>" row keeps its "|<file>" suffix, except on a full
+    scan when no other listed entry computes the same plain key; a
+    replaced file follows its old plain row as a re-add.
     Excluded libraries are renamed too. The Details window, Update now
     and Choose image read the row the next scan would move, without
     moving it.

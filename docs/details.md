@@ -291,8 +291,9 @@ anyway. An art row keeps **Choose image** in every state; for art
 MetaMender does not manage, the window simply shows no **MetaMender's
 pick**.
 
-When a scan changed MetaMender's record of the item while the window was
-open, **Keep this value** and **Let MetaMender update this again** save
+When MetaMender's record of the item has moved to a different key since the
+window opened (for example because a scan renamed it after a file change),
+**Keep this value** and **Let MetaMender update this again** save
 nothing: a notification says "Nothing was saved: the item changed since this
 window opened." and the window reloads. Press the button again to save.
 
