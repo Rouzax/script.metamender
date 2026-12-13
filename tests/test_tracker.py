@@ -760,29 +760,6 @@ def test_known_kodi_ids_per_media_type(tmp_path):
     db.close()
 
 
-def test_rename_show_episodes(tmp_path):
-    db = TrackerDB(str(tmp_path / "backfill.db"))
-    db.upsert_item("episode", "Alfred J. Kwak S01E01", kodi_id=1)
-    db.upsert_item("episode", "Alfred J. Kwak S01E02|/media/a.mkv", kodi_id=2)
-    db.upsert_item("episode", "Alfred J. Kwak S01E03", kodi_id=3)
-    db.upsert_item("episode", "Alfred Jodocus Kwak S01E03", kodi_id=4)  # taken
-    db.upsert_item("episode", "Alfred J. Kwakkel S01E01", kodi_id=5)
-    db.upsert_item("tvshow", "Alfred J. Kwak S01E01", kodi_id=6)
-
-    assert db.rename_show_episodes("Alfred J. Kwak", "Alfred Jodocus Kwak") == 2
-
-    names = {r[0] for r in db._conn.execute(
-        "SELECT identity FROM items WHERE media_type = 'episode'")}
-    assert names == {
-        "Alfred Jodocus Kwak S01E01",
-        "Alfred Jodocus Kwak S01E02|/media/a.mkv",
-        "Alfred J. Kwak S01E03",
-        "Alfred Jodocus Kwak S01E03",
-        "Alfred J. Kwakkel S01E01",
-    }
-    db.close()
-
-
 def test_forget_item_fields_only_touches_that_item(tmp_path):
     t = _tracker_with_item(tmp_path)
     t.upsert_item("movie", "Other", kodi_id=3)
@@ -912,7 +889,7 @@ def test_reset_tracker_keeps_originals_and_locks(tmp_path):
     db.close()
 
 
-def test_adopt_and_rename_carry_keep_rows(tmp_path):
+def test_adopt_carries_keep_rows(tmp_path):
     db = TrackerDB(str(tmp_path / "backfill.db"))
     db.upsert_item("movie", "Heat (1995)", kodi_id=7, imdb_id="tt0113277")
     db.keep_original("movie", "Heat (1995)", "plot", "old plot")
@@ -920,12 +897,6 @@ def test_adopt_and_rename_carry_keep_rows(tmp_path):
     keep = db.get_keep("movie", "imdb:tt0113277")
     assert keep["plot"]["original"] == "old plot"
     assert db.get_keep("movie", "Heat (1995)") == {}
-
-    db.upsert_item("episode", "Old Show S01E01", kodi_id=1)
-    db.set_locked("episode", "Old Show S01E01", "plot", True)
-    assert db.rename_show_episodes("Old Show", "New Show") == 1
-    assert db.locked_fields("episode", "New Show S01E01") == frozenset({"plot"})
-    assert db.get_keep("episode", "Old Show S01E01") == {}
     db.close()
 
 
@@ -1089,141 +1060,6 @@ def test_move_keep_replaces_stray_rows_at_the_destination(tmp_path):
                             "locked": False, "written_fp": None}
     # A stray row for a field the item has no row for is left as it was.
     assert keep["tagline"]["locked"] is True
-    db.close()
-
-
-class _FailingUpdates:
-    """A connection whose item renames fail, everything else delegated."""
-
-    def __init__(self, conn):
-        self._conn = conn
-
-    def execute(self, sql, *args):
-        if sql.startswith("UPDATE items SET identity"):
-            raise sqlite3.OperationalError("database is locked")
-        return self._conn.execute(sql, *args)
-
-    def __getattr__(self, name):
-        return getattr(self._conn, name)
-
-
-def test_rename_show_episodes_reports_a_failure(tmp_path):
-    db = TrackerDB(str(tmp_path / "backfill.db"))
-    db.upsert_item("episode", "Old Show S01E01", kodi_id=1)
-    real = db._conn
-    db._conn = _FailingUpdates(real)
-    try:
-        assert db.rename_show_episodes("Old Show", "New Show") is None
-    finally:
-        db._conn = real
-    # Nothing to rename is not a failure.
-    assert db.rename_show_episodes("No Such Show", "Other") == 0
-    db.close()
-
-
-class _FailingSecondRename(_FailingUpdates):
-    """The first episode re-key succeeds, the second fails."""
-
-    def __init__(self, conn):
-        super().__init__(conn)
-        self.renames = 0
-
-    def execute(self, sql, *args):
-        if sql.startswith("UPDATE items SET identity"):
-            self.renames += 1
-            if self.renames > 1:
-                raise sqlite3.OperationalError("database is locked")
-        return self._conn.execute(sql, *args)
-
-
-def test_failed_rename_leaves_no_partial_rekey_and_keeps_pending_writes(tmp_path):
-    db = TrackerDB(str(tmp_path / "backfill.db"))
-    db.upsert_item("episode", "Old Show S01E01", kodi_id=1)
-    db.upsert_item("episode", "Old Show S01E02", kodi_id=2)
-    db.set_locked("episode", "Old Show S01E01", "plot", True)
-    db.upsert_item("tvshow", "tmdb:1", kodi_id=9)
-    db.commit()
-    # A caller's write still pending when the re-key runs (a scan's item).
-    db.record_field_reason("tvshow", "tmdb:1", "title", "updated")
-    real = db._conn
-    db._conn = _FailingSecondRename(real)
-    try:
-        assert db.rename_show_episodes("Old Show", "New Show") is None
-    finally:
-        db._conn = real
-    db.commit()
-    names = {r[0] for r in db._conn.execute(
-        "SELECT identity FROM items WHERE media_type = 'episode'")}
-    assert names == {"Old Show S01E01", "Old Show S01E02"}
-    assert db.locked_fields("episode", "Old Show S01E01") == frozenset({"plot"})
-    assert db.get_field_status("tvshow", "tmdb:1", "title")["last_reason"] == "updated"
-    db.close()
-
-
-class _FailingCommit(_FailingUpdates):
-    """Renames work; the first commit fails as a busy database would."""
-
-    def __init__(self, conn):
-        super().__init__(conn)
-        self.commits = 0
-
-    def execute(self, sql, *args):
-        return self._conn.execute(sql, *args)
-
-    def commit(self):
-        self.commits += 1
-        if self.commits == 1:
-            raise sqlite3.OperationalError("database is locked")
-        self._conn.commit()
-
-
-def test_failed_final_commit_is_not_a_failed_rekey(tmp_path):
-    """The renames are complete and stay pending with the caller's
-    transaction, which its next commit writes."""
-    db = TrackerDB(str(tmp_path / "backfill.db"))
-    db.upsert_item("episode", "Old Show S01E01", kodi_id=1)
-    db.commit()
-    real = db._conn
-    db._conn = _FailingCommit(real)
-    try:
-        assert db.rename_show_episodes("Old Show", "New Show") == 1
-    finally:
-        db._conn = real
-    db.commit()
-    names = {r[0] for r in db._conn.execute(
-        "SELECT identity FROM items WHERE media_type = 'episode'")}
-    assert names == {"New Show S01E01"}
-    db.close()
-
-
-class _FailingUndo(_FailingSecondRename):
-    """The second re-key fails, and so does rolling back to the savepoint."""
-
-    def execute(self, sql, *args):
-        if sql.startswith("ROLLBACK TO"):
-            raise sqlite3.OperationalError("disk I/O error")
-        return super().execute(sql, *args)
-
-
-def test_failed_undo_rolls_back_the_whole_transaction(tmp_path):
-    db = TrackerDB(str(tmp_path / "backfill.db"))
-    db.upsert_item("episode", "Old Show S01E01", kodi_id=1)
-    db.upsert_item("episode", "Old Show S01E02", kodi_id=2)
-    db.upsert_item("tvshow", "tmdb:1", kodi_id=9)
-    db.commit()
-    db.record_field_reason("tvshow", "tmdb:1", "title", "updated")
-    real = db._conn
-    db._conn = _FailingUndo(real)
-    try:
-        assert db.rename_show_episodes("Old Show", "New Show") is None
-    finally:
-        db._conn = real
-    db.commit()
-    names = {r[0] for r in db._conn.execute(
-        "SELECT identity FROM items WHERE media_type = 'episode'")}
-    assert names == {"Old Show S01E01", "Old Show S01E02"}
-    # The caller's pending write went with it, rather than half a re-key.
-    assert db.get_field_status("tvshow", "tmdb:1", "title") is None
     db.close()
 
 
@@ -1737,3 +1573,344 @@ def test_show_ids_by_kodi_id_leaves_out_a_shared_kodi_id(tmp_path):
     result = tracker.get_show_ids_by_kodi_id()
     tracker.close()
     assert set(result) == {5}
+
+
+# ---------------------------------------------------------------------------
+# Episode key: moving an episode's old row to its new key
+# ---------------------------------------------------------------------------
+
+
+def _episode_names(db):
+    return {r[0] for r in db._conn.execute(
+        "SELECT identity FROM items WHERE media_type = 'episode'")}
+
+
+def _old_episode(db, identity, kodi_id, source_path, last_seen=None):
+    db.upsert_item("episode", identity, kodi_id=kodi_id, source_path=source_path)
+    if last_seen is not None:
+        db.update_last_seen("episode", identity, last_seen)
+
+
+def test_episode_key_moves_the_row_with_its_keep_art_and_clock(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "Show S01E02", 5, "f")
+    db.keep_original("episode", "Show S01E02", "plot", "old plot")
+    db.set_locked("episode", "Show S01E02", "title", True)
+    db.set_first_fp("episode", "Show S01E02", "thumb", "fp-a")
+    db.set_art_check("episode", "Show S01E02", "thumb", "pfp", "2026-12-01")
+    db.record_field_fetch("episode", "Show S01E02", "plot", "2027-01-01", source="tmdb")
+    db.commit()
+    before = db.get_field_status("episode", "Show S01E02", "plot")
+
+    assert db.adopt_episode_key("tmdb:1/S01E02", 5, "f") == "Show S01E02"
+
+    assert _episode_names(db) == {"tmdb:1/S01E02"}
+    keep = db.get_keep("episode", "tmdb:1/S01E02")
+    assert keep["plot"]["original"] == "old plot"
+    assert keep["title"]["locked"] is True
+    assert db.get_keep("episode", "Show S01E02") == {}
+    assert db.get_first_fp("episode", "tmdb:1/S01E02", "thumb") == "fp-a"
+    assert db.get_art_check("episode", "tmdb:1/S01E02", "thumb") == ("pfp", "2026-12-01")
+    after = db.get_field_status("episode", "tmdb:1/S01E02", "plot")
+    assert (after["fetch_count"], after["next_retry"]) == (
+        before["fetch_count"], before["next_retry"])
+    db.close()
+
+
+def test_episode_key_duplicate_row_moves_to_the_duplicate_key(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "Show S01E02|f2", 6, "f2")
+    _old_episode(db, "Show S01E02", 5, "f")
+    assert db.adopt_episode_key("tmdb:1/S01E02|f2", 6, "f2") == "Show S01E02|f2"
+    assert _episode_names(db) == {"tmdb:1/S01E02|f2", "Show S01E02"}
+    db.close()
+
+
+def test_episode_key_reused_kodi_id_of_another_file_is_not_moved(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "Show S01E02", 5, "other")
+    assert db.adopt_episode_key("tmdb:1/S01E02", 5, "f") is None
+    assert _episode_names(db) == {"Show S01E02"}
+    db.close()
+
+
+def test_episode_key_row_without_file_moves_on_its_kodi_id(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "Show S01E02", 5, "")
+    assert db.adopt_episode_key("tmdb:1/S01E02", 5, "f") == "Show S01E02"
+    assert _episode_names(db) == {"tmdb:1/S01E02"}
+    db.close()
+
+
+def test_episode_key_other_numbers_are_not_moved(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "Show S01E03", 5, "f")
+    _old_episode(db, "Show S01E12", 5, "f")
+    assert db.adopt_episode_key("tmdb:1/S01E02", 5, "f") is None
+    db.close()
+
+
+def test_episode_key_stale_and_live_rows_of_one_file(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "Old S01E02", 3, "f", last_seen="2025-12-13")
+    _old_episode(db, "New S01E02", 5, "f", last_seen="2026-12-12")
+    assert db.adopt_episode_key("tmdb:1/S01E02", 5, "f") == "New S01E02"
+    db.close()
+
+    db = TrackerDB(str(tmp_path / "second.db"))
+    _old_episode(db, "Old S01E02", 5, "f", last_seen="2026-12-12")
+    _old_episode(db, "New S01E02", 5, "f", last_seen="2025-12-13")
+    assert db.adopt_episode_key("tmdb:1/S01E02", 5, "f") == "Old S01E02"
+    db.close()
+
+    db = TrackerDB(str(tmp_path / "tie.db"))
+    _old_episode(db, "Old S01E02", 5, "f", last_seen="2026-12-12")
+    _old_episode(db, "New S01E02", 5, "f", last_seen="2026-12-12")
+    assert db.adoptable_episode_key("tmdb:1/S01E02", 5, "f") is None
+    assert db.adopt_episode_key("tmdb:1/S01E02", 5, "f") is None
+    assert _episode_names(db) == {"Old S01E02", "New S01E02"}
+    db.close()
+
+
+def test_episode_key_sole_duplicate_row_moves_to_the_plain_key(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "DuckTales S01E01|fB", 7, "fB")
+    assert db.adopt_episode_key("tmdb:20/S01E01|fB", 7, "fB", sole=True) is None
+    assert db.adopt_episode_key("tmdb:20/S01E01", 7, "fB", sole=True) == "DuckTales S01E01|fB"
+    assert _episode_names(db) == {"tmdb:20/S01E01"}
+    db.close()
+
+
+def test_episode_key_duplicate_row_without_sole_stays_a_duplicate(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "DuckTales S01E01|fB", 7, "fB")
+    assert db.adopt_episode_key("tmdb:20/S01E01|fB", 7, "fB") == "DuckTales S01E01|fB"
+    assert db.adopt_episode_key("tmdb:20/S01E01", 7, "fB") is None
+    assert _episode_names(db) == {"tmdb:20/S01E01|fB"}
+    db.close()
+
+
+def test_episode_key_sole_with_a_taken_plain_key_stays_a_duplicate(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "tmdb:20/S01E01", 8, "fA")
+    _old_episode(db, "DuckTales S01E01|fB", 7, "fB")
+    assert db.adopt_episode_key("tmdb:20/S01E01|fB", 7, "fB", sole=True) == "DuckTales S01E01|fB"
+    assert _episode_names(db) == {"tmdb:20/S01E01", "tmdb:20/S01E01|fB"}
+    db.close()
+
+
+def test_episode_key_one_show_in_two_libraries(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "tmdb:71446/S01E05", 10, "fEN")  # Money Heist, moved already
+    _old_episode(db, "La casa de papel S01E05", 20, "fES")
+    db.set_locked("episode", "La casa de papel S01E05", "plot", True)
+    assert db.adopt_episode_key("tmdb:71446/S01E05|fES", 20, "fES") == "La casa de papel S01E05"
+    assert db.locked_fields("episode", "tmdb:71446/S01E05|fES") == frozenset({"plot"})
+    assert _episode_names(db) == {"tmdb:71446/S01E05", "tmdb:71446/S01E05|fES"}
+    db.close()
+
+
+def test_episode_key_own_key_is_a_noop_when_the_plain_row_is_this_file(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "tmdb:71446/S01E05", 20, "fES")
+    _old_episode(db, "La casa de papel S01E05", 20, "fES")
+    assert db.adopt_episode_key("tmdb:71446/S01E05|fES", 20, "fES") is None
+    assert _episode_names(db) == {"tmdb:71446/S01E05", "La casa de papel S01E05"}
+    db.close()
+
+
+def test_episode_key_orphan(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "Show S01E02", 5, "f")
+    assert db.episode_key_orphan(["Show S01E02", "tvdb:2/S01E02"]) == ("Show S01E02", 5)
+    assert db.episode_key_orphan(["Nothing S01E02"]) is None
+    _old_episode(db, "tvdb:2/S01E02", 6, "g")
+    assert db.episode_key_orphan(["Show S01E02", "tvdb:2/S01E02"]) is None
+    db.close()
+
+
+def test_episode_key_moves_a_caller_verified_old_identity(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "Show S01E02", 5, "f")
+    db.set_locked("episode", "Show S01E02", "plot", True)
+    assert db.adopt_episode_key(
+        "tmdb:1/S01E02", 9, "f2", old_identity="Show S01E02") == "Show S01E02"
+    row = db.get_item("episode", "tmdb:1/S01E02")
+    assert (row["kodi_id"], row["source_path"]) == (5, "f")
+    assert db.locked_fields("episode", "tmdb:1/S01E02") == frozenset({"plot"})
+    # Not when the target has a row, or the named row is gone.
+    _old_episode(db, "Show S01E03", 6, "g")
+    _old_episode(db, "tmdb:1/S01E03", 7, "h")
+    assert db.adopt_episode_key("tmdb:1/S01E03", 7, "h", old_identity="Show S01E03") is None
+    assert db.adopt_episode_key("tmdb:1/S01E04", 8, "i", old_identity="Show S01E04") is None
+    db.close()
+
+
+def test_episode_key_target_exists(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "tmdb:1/S01E02", 5, "f")
+    _old_episode(db, "Show S01E02", 5, "f")
+    assert db.adopt_episode_key("tmdb:1/S01E02", 5, "f") is None
+    assert _episode_names(db) == {"tmdb:1/S01E02", "Show S01E02"}
+    db.close()
+
+
+def test_episode_key_follows_a_translated_title(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "Alfred J. Kwak/S01E02", 5, "f")
+    assert db.adopt_episode_key("Alfred Jodocus Kwak/S01E02", 5, "f") == "Alfred J. Kwak/S01E02"
+    assert _episode_names(db) == {"Alfred Jodocus Kwak/S01E02"}
+    db.close()
+
+
+def test_adoptable_episode_key_changes_nothing(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "Show S01E02", 5, "f")
+    db.set_locked("episode", "Show S01E02", "plot", True)
+    db.commit()
+    assert db.adoptable_episode_key("tmdb:1/S01E02", 5, "f") == "Show S01E02"
+    db._conn.rollback()
+    assert _episode_names(db) == {"Show S01E02"}
+    assert db.locked_fields("episode", "Show S01E02") == frozenset({"plot"})
+    db.close()
+
+
+def test_adopt_identity_leaves_episodes_alone(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    db.upsert_item("episode", "Show S01E02", kodi_id=5, tmdb_id="1/S01E02")
+    assert db.adopt_identity("episode", "tmdb:1/S01E02", 5) is None
+    assert _episode_names(db) == {"Show S01E02"}
+    db.close()
+
+
+def test_episode_key_searches_no_candidates_when_nothing_moves(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "tmdb:1/S01E02", 5, "f")
+    with patch.object(db, "_episode_key_candidates",
+                      wraps=db._episode_key_candidates) as spy:
+        assert db.adopt_episode_key("tmdb:1/S01E02", 5, "f") is None
+        assert db.adopt_episode_key("tmdb:1/S01E02|f", 5, "f") is None
+    assert spy.call_count == 0
+    db.close()
+
+    db = TrackerDB(str(tmp_path / "other.db"))
+    _old_episode(db, "tmdb:1/S01E02", 4, "f-other")
+    with patch.object(db, "_episode_key_candidates",
+                      wraps=db._episode_key_candidates) as spy:
+        assert db.adopt_episode_key("tmdb:1/S01E02|f", 5, "f") is None
+    assert spy.call_count == 1
+    db.close()
+
+
+def test_failed_episode_key_move_is_undone_and_keeps_pending_writes(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "Show S01E02", 5, "f")
+    db.set_locked("episode", "Show S01E02", "plot", True)
+    db.commit()
+    db.upsert_item("movie", "tmdb:9", kodi_id=9)  # the caller's pending write
+    with patch.object(db, "_move_keep",
+                      side_effect=sqlite3.OperationalError("database is locked")):
+        assert db.adopt_episode_key("tmdb:1/S01E02", 5, "f") is None
+    db.commit()
+    assert _episode_names(db) == {"Show S01E02"}
+    assert db.locked_fields("episode", "Show S01E02") == frozenset({"plot"})
+    assert db.get_keep("episode", "tmdb:1/S01E02") == {}
+    assert db.get_item("movie", "tmdb:9") is not None
+    db.close()
+
+
+class _FailingRollbackTo:
+    """A connection whose ROLLBACK TO fails, everything else delegated."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def execute(self, sql, *args):
+        if sql.startswith("ROLLBACK TO"):
+            raise sqlite3.OperationalError("disk I/O error")
+        return self._conn.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+
+def test_failed_episode_key_undo_rolls_back_the_whole_transaction(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "Show S01E02", 5, "f")
+    db.set_locked("episode", "Show S01E02", "plot", True)
+    db.commit()
+    db.upsert_item("movie", "tmdb:9", kodi_id=9)
+    real = db._conn
+    db._conn = _FailingRollbackTo(real)
+    try:
+        with patch.object(db, "_move_keep",
+                          side_effect=sqlite3.OperationalError("database is locked")):
+            assert db.adopt_episode_key("tmdb:1/S01E02", 5, "f") is None
+    finally:
+        db._conn = real
+    db.commit()
+    assert _episode_names(db) == {"Show S01E02"}
+    assert db.get_keep("episode", "tmdb:1/S01E02") == {}
+    # The caller's pending write went with it, rather than half a move.
+    assert db.get_item("movie", "tmdb:9") is None
+    db.close()
+
+
+class _FailingFirstCommit(_FailingRollbackTo):
+    """Statements work; the first commit fails as a busy database would."""
+
+    def __init__(self, conn):
+        super().__init__(conn)
+        self.commits = 0
+
+    def commit(self):
+        self.commits += 1
+        if self.commits == 1:
+            raise sqlite3.OperationalError("database is locked")
+        self._conn.commit()
+
+
+def test_failed_episode_key_commit_leaves_the_move_pending(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "Show S01E02", 5, "f")
+    db.commit()
+    real = db._conn
+    db._conn = _FailingFirstCommit(real)
+    try:
+        assert db.adopt_episode_key("tmdb:1/S01E02", 5, "f") == "Show S01E02"
+    finally:
+        db._conn = real
+    db.commit()
+    assert _episode_names(db) == {"tmdb:1/S01E02"}
+    db.close()
+
+
+def test_episode_key_indexes(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    by_file = " ".join(str(r[-1]) for r in db._conn.execute(
+        "EXPLAIN QUERY PLAN " + tracker_mod._CANDIDATES_BY_FILE_SQL, ("f",)))
+    by_kodi_id = " ".join(str(r[-1]) for r in db._conn.execute(
+        "EXPLAIN QUERY PLAN " + tracker_mod._CANDIDATES_BY_KODI_ID_SQL, (5,)))
+    db.close()
+    assert "idx_items_source_path" in by_file
+    assert "idx_items_kodi_id" in by_kodi_id
+
+    # A database from before the indexes gains them without a schema bump.
+    path = str(tmp_path / "old.db")
+    schema = "\n".join(
+        line for line in tracker_mod._SCHEMA_SQL.splitlines()
+        if "idx_items_source_path" not in line and "idx_items_kodi_id" not in line)
+    conn = sqlite3.connect(path)
+    conn.executescript(schema)
+    conn.execute("INSERT INTO scan_state (key, value) VALUES ('schema_version', ?)",
+                 (str(SCHEMA_VERSION),))
+    conn.execute("INSERT INTO items (media_type, identity, title) "
+                 "VALUES ('episode', 'Show S01E02', 'Show S01E02')")
+    conn.commit()
+    conn.close()
+    db = TrackerDB(path)
+    names = {r[0] for r in db._conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'index'")}
+    assert {"idx_items_source_path", "idx_items_kodi_id"} <= names
+    assert _episode_names(db) == {"Show S01E02"}
+    db.close()

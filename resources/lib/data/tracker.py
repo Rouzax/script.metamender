@@ -13,13 +13,17 @@ Logging:
         - tracker.field_update (DEBUG): Field status changed
         - tracker.rekey_commit_deferred (WARNING): An episode re-key is
           complete but its commit failed; the caller's next commit writes it
+        - tracker.episode_key_adopted (DEBUG): An episode's row moved to its
+          new key
+        - tracker.episode_key_unmatched (DEBUG): Several rows could be the
+          episode's old row and none was moved
 """
 from __future__ import annotations
 
 import json
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import date
 from typing import Any, NamedTuple, Optional
 
@@ -36,6 +40,18 @@ _CYCLE_COMPLETE_KEY = "cycle_complete"
 # The part of an episode identity after its show title (see compute_identity
 # and the scan's duplicate key "<identity>|<file>").
 _EPISODE_SUFFIX = re.compile(r"S\d{2,}E\d{2,}(\|.*)?$")
+
+# The season and episode numbers at the end of an episode key's base (the
+# identity before any "|<file>").
+_EPISODE_NUMBERS = re.compile(r"S(\d{2,})E(\d{2,})$")
+
+# The two candidate reads of the episode-key rename. Two queries rather than
+# one OR of both conditions: an OR cannot use the indexes they each need.
+_CANDIDATES_BY_FILE_SQL = (
+    "SELECT * FROM items WHERE media_type = 'episode' AND source_path = ?")
+_CANDIDATES_BY_KODI_ID_SQL = (
+    "SELECT * FROM items WHERE media_type = 'episode' AND kodi_id = ? "
+    "AND COALESCE(source_path, '') = ''")
 
 # Why a field last ended up as it did, stored in field_status.last_reason and
 # shown in the item details window.
@@ -210,6 +226,8 @@ CREATE INDEX IF NOT EXISTS idx_items_status ON items(status);
 CREATE INDEX IF NOT EXISTS idx_items_next_retry ON items(next_retry);
 CREATE INDEX IF NOT EXISTS idx_items_cycle ON items(cycle_processed);
 CREATE INDEX IF NOT EXISTS idx_items_last_seen ON items(last_seen);
+CREATE INDEX IF NOT EXISTS idx_items_source_path ON items(media_type, source_path);
+CREATE INDEX IF NOT EXISTS idx_items_kodi_id ON items(media_type, kodi_id);
 CREATE INDEX IF NOT EXISTS idx_field_status ON field_status(item_id, field);
 """
 
@@ -230,6 +248,11 @@ _IDENTITY_TABLES = ("field_keep", "art_seen", "art_checks")
 # with that type's items.
 _TYPE_TABLES = {"set": ("set_names", "set_merged_names"),
                 "movie": ("set_moves", "set_seen")}
+
+
+def _same_id(a: Any, b: Any) -> bool:
+    """Whether two Kodi ids are the same, whatever their types."""
+    return a is not None and b is not None and str(a) == str(b)
 
 
 class SlotState(NamedTuple):
@@ -392,10 +415,12 @@ class TrackerDB:
         self, media_type: str, identity: str, kodi_id: Any
     ) -> str | None:
         """The identity of the row adopt_identity would rename to
-        ``identity``, without renaming it; None when it would rename none."""
+        ``identity``, without renaming it; None when it would rename none.
+        Episodes are renamed by adopt_episode_key: their keys name the
+        show's id, not the episode's."""
         prefix, _, ext_id = identity.partition(":")
         column = {"tmdb": "tmdb_id", "imdb": "imdb_id"}.get(prefix)
-        if column is None or not ext_id or kodi_id is None:
+        if media_type == "episode" or column is None or not ext_id or kodi_id is None:
             return None
         if self._get_item_id(media_type, identity) is not None:
             return None
@@ -454,7 +479,7 @@ class TrackerDB:
         row and restart its clocks. A row whose new key is already taken keeps
         its old one. Returns the number of rows renamed, or None when the
         re-key failed, so the caller can tell the user that the episodes
-        lost their rows. A failed re-key is undone (see _undo_rekey), so
+        lost their rows. A failed re-key is undone (see _undo_savepoint), so
         none of it is committed later. A failure of only the final commit
         is not a failed re-key: the complete renames stay pending with the
         caller's transaction, which its next commit writes.
@@ -488,7 +513,7 @@ class TrackerDB:
                 "Failed to re-key episode rows", event="tracker.error",
                 old_title=old_title, new_title=new_title,
             )
-            self._undo_rekey()
+            self._undo_savepoint("rekey")
             return None
         try:
             self._conn.commit()
@@ -505,24 +530,174 @@ class TrackerDB:
         )
         return renamed
 
-    def _undo_rekey(self) -> None:
-        """Drop a failed re-key's renames by rolling back to its savepoint,
-        which keeps the caller's pending writes. When that fails, the whole
-        transaction is rolled back, those writes included, so a later commit
-        cannot write half a re-key. Should even that fail, it is logged and
-        the connection's state is unknown."""
+    def adoptable_episode_key(
+        self, identity: str, kodi_id: Any, file_path: str, sole: bool = False
+    ) -> str | None:
+        """The identity of the episode row adopt_episode_key would move to
+        ``identity`` (without moving it), or None when it would move none."""
+        if self._get_item_id("episode", identity) is not None:
+            return None
+        plain, sep, _ = identity.partition("|")
+        own = bool(sep)
+        plain_row = self.get_item("episode", plain) if own else None
+        if plain_row is not None and plain_row["source_path"] == file_path:
+            return None
+        match = _EPISODE_NUMBERS.search(plain)
+        if match is None:
+            return None
+        numbers = (int(match.group(1)), int(match.group(2)))
+        candidates = self._episode_key_candidates(numbers, kodi_id, file_path)
+        plain_taken_by_other = (
+            plain_row is not None and bool(plain_row["source_path"])
+            and plain_row["source_path"] != file_path
+        )
+        kept = []
+        for row in candidates:
+            _, has_file, old_file = str(row["identity"]).partition("|")
+            if has_file:
+                # A duplicate row of this file: kept as a duplicate, unless a
+                # full scan saw no other file with this key and the plain key
+                # is free, when the show key has removed the collision.
+                if old_file != file_path:
+                    continue
+                if own and sole and plain_row is None:
+                    continue
+                if not own and not sole:
+                    continue
+            elif own and not plain_taken_by_other:
+                continue
+            kept.append(row)
+        if not kept:
+            return None
+        if len(kept) > 1:
+            same_kodi = [r for r in kept if _same_id(r["kodi_id"], kodi_id)]
+            if same_kodi:
+                kept = same_kodi
+            newest = max(r["last_seen"] or "" for r in kept)
+            kept = [r for r in kept if (r["last_seen"] or "") == newest]
+        if len(kept) != 1:
+            log.debug(
+                "Several rows could be this episode's, none moved",
+                event="tracker.episode_key_unmatched", identity=identity,
+                candidates=len(kept),
+            )
+            return None
+        return str(kept[0]["identity"])
+
+    def adopt_episode_key(
+        self, identity: str, kodi_id: Any, file_path: str, sole: bool = False,
+        old_identity: str | None = None,
+    ) -> str | None:
+        """Move this episode's row to its new key ``identity`` (plain, or
+        "<key>|<file>" for a duplicate) with its locks, originals and art
+        history, and commit. Returns the old identity, or None when nothing
+        moved.
+
+        Old rows were keyed "<show title> SxxEyy"; a show title MetaMender
+        translated, or a show that gained a better id, also changes the key.
+        The row's field_status rows follow its id, so its maturity clocks are
+        untouched. ``sole`` is true only on a full scan that saw no other
+        listed entry with another file computing the same plain key.
+        ``old_identity`` names a row the caller verified is this episode's
+        (a file replaced before its first scan under the new key); it is
+        moved when the target has no row.
+        """
         try:
-            self._conn.execute("ROLLBACK TO rekey")
-            self._conn.execute("RELEASE rekey")
+            if old_identity is None:
+                old = self.adoptable_episode_key(identity, kodi_id, file_path, sole)
+            elif (self._get_item_id("episode", identity) is None
+                  and self._get_item_id("episode", old_identity) is not None):
+                old = old_identity
+            else:
+                old = None
+        except sqlite3.Error:
+            log.exception("Failed to look up an episode's old row",
+                          event="tracker.error", identity=identity)
+            return None
+        if old is None:
+            return None
+        try:
+            # A savepoint opens a transaction when none is pending, so the
+            # move and the commit below stay one unit either way.
+            self._conn.execute("SAVEPOINT episode_key")
+            self._conn.execute(
+                "UPDATE items SET identity = ? WHERE media_type = 'episode' "
+                "AND identity = ?",
+                (identity, old),
+            )
+            self._move_keep("episode", old, identity)
+            self._conn.execute("RELEASE episode_key")
+        except sqlite3.Error:
+            log.exception("Failed to move an episode row to its new key",
+                          event="tracker.error", identity=identity, old_identity=old)
+            self._undo_savepoint("episode_key")
+            return None
+        try:
+            self._conn.commit()
+        except sqlite3.Error:
+            # The move is complete and stays pending with the caller's
+            # transaction, which its next commit writes.
+            log.exception("Episode key move not committed yet, left for the next commit",
+                          event="tracker.error", identity=identity, old_identity=old)
+        log.debug("Episode row moved to its new key", event="tracker.episode_key_adopted",
+                  identity=identity, old_identity=old)
+        return old
+
+    def _episode_key_candidates(
+        self, numbers: tuple[int, int], kodi_id: Any, file_path: str
+    ) -> list[dict[str, Any]]:
+        """Episode rows that may be this episode's under an older key: rows of
+        this file, and rows without a file under this Kodi id (a Kodi id
+        alone is not enough, as Kodi reuses ids after a library rebuild).
+        Rows whose key does not end in this episode's numbers are left out."""
+        rows: dict[int, dict[str, Any]] = {}
+        if file_path:
+            for row in self._conn.execute(_CANDIDATES_BY_FILE_SQL, (file_path,)):
+                rows[row["id"]] = dict(row)
+        if kodi_id is not None:
+            for row in self._conn.execute(_CANDIDATES_BY_KODI_ID_SQL, (kodi_id,)):
+                rows[row["id"]] = dict(row)
+        suffix = "S{:02d}E{:02d}".format(*numbers)
+        result = []
+        for row in rows.values():
+            base = str(row["identity"]).partition("|")[0]
+            if base.endswith((" " + suffix, "/" + suffix)):
+                result.append(row)
+        return result
+
+    def episode_key_orphan(
+        self, old_identities: Sequence[str]
+    ) -> tuple[str, Any] | None:
+        """(identity, kodi_id) of the one episode row whose identity is one of
+        ``old_identities``; None when there is none or more than one."""
+        found = {}
+        for old in old_identities:
+            row = self.get_item("episode", old)
+            if row is not None:
+                found[old] = row["kodi_id"]
+        if len(found) != 1:
+            return None
+        return next(iter(found.items()))
+
+    def _undo_savepoint(self, name: str) -> None:
+        """Drop a failed multi-statement change by rolling back to its
+        savepoint ``name``, which keeps the caller's pending writes. When that
+        fails, the whole transaction is rolled back, those writes included,
+        so a later commit cannot write half the change. Should even that
+        fail, it is logged and the connection's state is unknown."""
+        try:
+            self._conn.execute("ROLLBACK TO {}".format(name))
+            self._conn.execute("RELEASE {}".format(name))
             return
         except sqlite3.Error:
-            log.exception("Failed to undo a partial episode re-key, rolling back "
-                          "the whole transaction", event="tracker.error")
+            log.exception("Failed to roll back to a savepoint, rolling back "
+                          "the whole transaction", event="tracker.error",
+                          savepoint=name)
         try:
             self._conn.rollback()
         except sqlite3.Error:
-            log.exception("Failed to roll back a partial episode re-key",
-                          event="tracker.error")
+            log.exception("Failed to roll back a partial change",
+                          event="tracker.error", savepoint=name)
 
     def known_kodi_ids(self, media_type: str) -> set[int]:
         """Kodi ids of the tracked items of this type, as last scanned."""
