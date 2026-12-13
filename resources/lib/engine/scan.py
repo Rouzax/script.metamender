@@ -1376,7 +1376,7 @@ def _old_episode_keys(item: dict[str, Any], show_contexts: dict[int, ShowContext
     showtitle = str(item.get("showtitle") or "")
     if showtitle:
         keys.append("{} {}".format(showtitle, numbers))
-    context = show_contexts.get(int(item.get("tvshowid", -1)))
+    context = show_contexts.get(int(item.get("tvshowid") or -1))
     if context is not None and context.show_key.startswith("tmdb:") and context.tvdb:
         keys.append("tvdb:{}/{}".format(context.tvdb, numbers))
     return keys
@@ -1387,17 +1387,19 @@ def _adopt_replaced_file(
     show_contexts: dict[int, ShowContext],
     cache: dict[int, tuple[str, dict[str, Any] | None]], episode_keys: _EpisodeKeys,
 ) -> bool:
-    """Move the old plain row of an episode whose file was replaced (new
-    file, new Kodi id) before its first scan under its show key to
-    ``identity``, once the row's Kodi id is known to be gone: absent from a
-    full pass's listing, or answered gone by Kodi. The scan then hands the
-    row on as a re-add. Returns True when Kodi did not answer, so the item
-    is left unchecked."""
+    """Move the old plain row of an episode whose file was replaced before
+    its first scan under its show key to ``identity``. With a new Kodi id the
+    row's id must be known to be gone (absent from a full pass's listing, or
+    answered gone by Kodi), and the scan then hands the row on as a re-add.
+    A row under this item's own Kodi id is the same entry, whose file Kodi
+    changed in place: a reused id would carry another show's key, which
+    _old_episode_keys never produces. Returns True when Kodi did not answer,
+    so the item is left unchecked."""
     orphan = tracker.episode_key_orphan(_old_episode_keys(item, show_contexts))
     if orphan is None:
         return False
     old_identity, old_kodi_id = orphan
-    if old_kodi_id is not None:
+    if old_kodi_id is not None and old_kodi_id != kodi_id:
         if episode_keys.listed is not None:
             if old_kodi_id in episode_keys.listed:
                 return False
@@ -1488,16 +1490,11 @@ def _resolve_identity(
     identity = compute_identity(item, media_type)
     file_path = item.get("file", "")
     own = "{}|{}".format(identity, file_path)
+    keys = episode_keys or _EpisodeKeys()
     if media_type is EPISODE:
-        keys = episode_keys or _EpisodeKeys()
         sole = keys.sole(identity)
         tracker.adopt_episode_key(own, kodi_id, file_path, sole)
         tracker.adopt_episode_key(identity, kodi_id, file_path, sole)
-        if (tracker.get_item(media_type.name, own) is None
-                and tracker.get_item(media_type.name, identity) is None
-                and _adopt_replaced_file(tracker, item, identity, kodi_id,
-                                         show_contexts, cache, keys)):
-            return Resolved(identity, unchecked=True)
     row_identity = own
     row = tracker.get_item(media_type.name, own)
     if row is None:
@@ -1507,6 +1504,11 @@ def _resolve_identity(
             tracker.adopt_identity(media_type.name, identity, kodi_id)
         row_identity = identity
         row = tracker.get_item(media_type.name, identity)
+        if row is None and media_type is EPISODE:
+            if _adopt_replaced_file(tracker, item, identity, kodi_id,
+                                    show_contexts, cache, keys):
+                return Resolved(identity, unchecked=True)
+            row = tracker.get_item(media_type.name, identity)
     recorded = row.get("kodi_id") if row else None
     if recorded is None or recorded == kodi_id:
         return Resolved(row_identity)
@@ -1561,11 +1563,11 @@ def _cached_lookup(
     if kodi_id not in cache:
         status, other = lookup_item(media_type, kodi_id)
         if other is not None and media_type is SEASON:
-            context = show_contexts.get(int(other.get("tvshowid", -1)))
+            context = show_contexts.get(int(other.get("tvshowid") or -1))
             other["show_tmdb_id"] = context.tmdb if context is not None else None
         elif other is not None and media_type is EPISODE:
             try:
-                context = context_for(tracker, show_contexts, int(other.get("tvshowid", -1)))
+                context = context_for(tracker, show_contexts, int(other.get("tvshowid") or -1))
             except KodiQueryError:
                 log.debug("Holder episode's show could not be read",
                           event="scan.holder_show_failed", kodi_id=kodi_id,
@@ -1580,14 +1582,15 @@ def _cached_lookup(
 
 
 def _stamp_excluded(
-    tracker: TrackerDB, media_type: MediaType, item: dict[str, Any], sole: bool = False,
+    tracker: TrackerDB, media_type: MediaType, item: dict[str, Any],
+    episode_keys: _EpisodeKeys | None = None,
 ) -> None:
     """Stamp today's last_seen on the row of an item in an excluded library
     without resolving its identity: its ``<identity>|<file>`` row when it has
     one, else the identity it computes. A season of a show without a TMDB id,
     or an episode of a show without a context, has no identity and no row.
     An episode's row first moves to its key under the show key, as in
-    _resolve_identity (``sole`` likewise), so orphan pruning does not take
+    _resolve_identity (``episode_keys`` likewise), so orphan pruning does not take
     the row stamped under an older key; Kodi is not asked, so the
     replaced-file fallback is not tried."""
     identity = compute_identity(item, media_type)
@@ -1596,8 +1599,10 @@ def _stamp_excluded(
     file_path = item.get("file", "")
     own = "{}|{}".format(identity, file_path)
     if media_type is EPISODE:
-        tracker.adopt_episode_key(own, item.get(media_type.kodi_id_field), file_path, sole)
-        tracker.adopt_episode_key(identity, item.get(media_type.kodi_id_field), file_path, sole)
+        sole = (episode_keys or _EpisodeKeys()).sole(identity)
+        kodi_id = item.get(media_type.kodi_id_field)
+        tracker.adopt_episode_key(own, kodi_id, file_path, sole)
+        tracker.adopt_episode_key(identity, kodi_id, file_path, sole)
     if tracker.get_item(media_type.name, own) is not None:
         identity = own
     tracker.update_last_seen(media_type.name, identity, date.today().isoformat())
@@ -2002,7 +2007,7 @@ def run_scan(
     episode_keys = _EpisodeKeys()
     if media_type is EPISODE:
         for item in items:
-            context = show_contexts.get(int(item.get("tvshowid", -1)))
+            context = show_contexts.get(int(item.get("tvshowid") or -1))
             if context is None:
                 item.pop("show_key", None)
             else:
@@ -2091,8 +2096,7 @@ def run_scan(
                 event="scan.skip", reason="excluded", title=title,
                 media_type=media_type.name, library=lib.path,
             )
-            _stamp_excluded(tracker, media_type, item,
-                            episode_keys.sole(compute_identity(item, media_type)))
+            _stamp_excluded(tracker, media_type, item, episode_keys)
             stats["skipped"] += 1
             stats["excluded"] += 1
             continue
@@ -2191,7 +2195,7 @@ def run_scan(
         if media_type is TVSHOW:
             # The show's age counts from its newest episode in the library;
             # without one, from its own first air date.
-            age_date = newest_episodes.date_for(int(item.get("tvshowid", -1)))
+            age_date = newest_episodes.date_for(int(item.get("tvshowid") or -1))
             if age_date:
                 item["age_date"] = age_date
 

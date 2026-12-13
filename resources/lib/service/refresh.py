@@ -305,8 +305,9 @@ def run_refresh(
     """Refresh a show (its record, its season posters, then every episode) or
     a season (its poster, then its episodes), as Update now does for one
     item. The season and episode passes read the show's ids after the show
-    pass (engine/showkeys.py), so they use the ids that pass recorded. Only
-    what lies in an included library and subfolder is refreshed.
+    pass (engine/showkeys.py: Kodi's uniqueid first, the ids the tracker
+    recorded fill a missing type). Only what lies in an included library
+    and subfolder is refreshed.
 
     ``prepare`` readies the IMDb ratings store (its first use downloads the
     dataset, which takes a while) and answers ``settings["imdb_ready"]``;

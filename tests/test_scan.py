@@ -16,6 +16,7 @@ from resources.lib.data.media_types import EPISODE, MOVIE, SEASON, TVSHOW
 from resources.lib.data.nfo import NFO, NO_NFO, UNREACHABLE
 from resources.lib.engine.protect import fingerprint
 from resources.lib.engine.scan import (
+    Resolved,
     _extract_fields,
     extract_ids,
     item_title,
@@ -7936,7 +7937,7 @@ class TestEpisodeShowKey:
 
         with patch("resources.lib.engine.scan.lookup_item",
                    return_value=(ITEM_FOUND, dict(en))) as lookup:
-            _scan_items(tracker, [es], new_only=True)
+            _scan_items(tracker, [es])
         plain = tracker.get_item("episode", "tmdb:71446/S01E06")
         locks = tracker.locked_fields("episode", "tmdb:71446/S01E06")
         rows = _episode_rows(tracker)
@@ -7967,7 +7968,7 @@ class TestEpisodeShowKey:
         with patch("resources.lib.engine.scan.lookup_item",
                    return_value=(ITEM_FOUND, dict(en))), \
                 patch("resources.lib.data.kodi.get_show_ids", side_effect=shows):
-            stats = _scan_items(tracker, [es], new_only=True)
+            stats = _scan_items(tracker, [es])
         rows = _episode_rows(tracker)
         tracker.close()
 
@@ -8003,6 +8004,35 @@ class TestEpisodeShowKey:
         assert rows == ["tmdb:1/S01E02"]
         assert row["kodi_id"] == 9 and row["source_path"] == new["file"]
         assert locks == {"plot"}
+
+    @pytest.mark.parametrize("full", [True, False])
+    def test_file_changed_under_the_same_kodi_id_keeps_its_row(
+        self, full, tmp_path, kodi_stubs
+    ):
+        """Kodi kept the entry's id while its file changed: the old row is
+        this entry's, so it moves without a Kodi call and is no re-add."""
+        from resources.lib.engine.scan import _EpisodeKeys, _resolve_identity
+        from resources.lib.engine.showkeys import ShowContext
+
+        contexts = {10: ShowContext("tmdb:1", "1", "")}
+        new = dict(_show_ep(5, 10, "Show", "f2.mkv", episode=2), show_key="tmdb:1")
+        old = _show_ep(5, 10, "Show", "f.mkv", episode=2)
+        tracker = _make_tracker(tmp_path)
+        _old_row(tracker, "Show S01E02", old)
+        keys = _EpisodeKeys(frozenset({5}), frozenset()) if full else None
+
+        with patch("resources.lib.engine.scan.lookup_item") as lookup:
+            resolved = _resolve_identity(tracker, EPISODE, new, 5, contexts, {},
+                                         episode_keys=keys)
+        rows = _episode_rows(tracker)
+        locks = tracker.locked_fields("episode", "tmdb:1/S01E02")
+        count = tracker.get_field_status("episode", "tmdb:1/S01E02", "plot")["fetch_count"]
+        tracker.close()
+
+        lookup.assert_not_called()
+        assert rows == ["tmdb:1/S01E02"]
+        assert (locks, count) == ({"plot"}, 1)
+        assert resolved == Resolved("tmdb:1/S01E02")
 
     def test_replaced_file_resolves_as_a_readd(self, tmp_path, kodi_stubs):
         from resources.lib.engine.scan import _EpisodeKeys, _resolve_identity

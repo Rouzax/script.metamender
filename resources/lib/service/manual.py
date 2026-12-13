@@ -150,8 +150,9 @@ def run() -> None:
                 mark_stopped(all_stats)
                 break
 
-        # Seasons and episodes use the show ids the show pass recorded; a
-        # stopped scan runs neither.
+        # Seasons and episodes read the show ids after the show pass (Kodi's
+        # uniqueid first, recorded ids fill a missing type); a stopped scan
+        # runs neither.
         later = (SEASON, EPISODE) if scans_seasons(libraries) else (EPISODE,)
         if user_stopped(all_stats.values()):
             later = ()
