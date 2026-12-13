@@ -135,7 +135,7 @@ def test_before_after_animation_is_built():
     # still until it starts.
     gif = Image.open(DOCS_ASSETS + "before-after.gif")
     assert gif.size[0] == 800 and gif.n_frames > 1
-    assert Image.open(SITE_IMAGES + "before-after.png").size == (1280, 640)
+    assert Image.open(SITE_IMAGES + "before-after.png").size == (1100, 640)
     with open(SITE_IMAGES + "before-after.mp4", "rb") as handle:
         assert handle.read(12)[4:8] == b"ftyp"
     with open("README.md") as handle:

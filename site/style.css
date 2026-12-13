@@ -202,7 +202,7 @@ h2 {
 /* Videos are inline by default, and keep no size until their data loads. */
 .hero-screenshot video {
     height: auto;
-    aspect-ratio: 2 / 1;
+    aspect-ratio: 55 / 32;
 }
 
 /* Wins */
