@@ -542,6 +542,11 @@ class TrackerDB:
         plain_row = self.get_item("episode", plain) if own else None
         if plain_row is not None and plain_row["source_path"] == file_path:
             return None
+        # This file's own duplicate row under the new key is this episode's
+        # row already; only an old key's "|<file>" row converts to plain.
+        if (not own and file_path
+                and self._get_item_id("episode", identity + "|" + file_path) is not None):
+            return None
         match = _EPISODE_NUMBERS.search(plain)
         if match is None:
             return None
@@ -617,8 +622,10 @@ class TrackerDB:
         if old is None:
             return None
         try:
-            # A savepoint opens a transaction when none is pending, so the
-            # move and the commit below stay one unit either way.
+            # With no transaction pending, the savepoint opens one and its
+            # RELEASE commits the move; with one pending, the move joins it
+            # and the commit below writes both. ROLLBACK TO undoes only the
+            # move either way.
             self._conn.execute("SAVEPOINT episode_key")
             self._conn.execute(
                 "UPDATE items SET identity = ? WHERE media_type = 'episode' "
@@ -637,8 +644,8 @@ class TrackerDB:
         except sqlite3.Error:
             # The move is complete and stays pending with the caller's
             # transaction, which its next commit writes.
-            log.exception("Episode key move not committed yet, left for the next commit",
-                          event="tracker.error", identity=identity, old_identity=old)
+            log.warning("Episode key move not committed yet, left for the next commit",
+                        event="tracker.error", identity=identity, old_identity=old)
         log.debug("Episode row moved to its new key", event="tracker.episode_key_adopted",
                   identity=identity, old_identity=old)
         return old

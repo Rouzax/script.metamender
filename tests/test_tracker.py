@@ -1874,14 +1874,29 @@ def test_failed_episode_key_commit_leaves_the_move_pending(tmp_path):
     db = TrackerDB(str(tmp_path / "backfill.db"))
     _old_episode(db, "Show S01E02", 5, "f")
     db.commit()
+    # A caller's pending write keeps the transaction open, so the move joins
+    # it and only the final commit writes it.
+    db.upsert_item("movie", "tmdb:9", kodi_id=9)
     real = db._conn
     db._conn = _FailingFirstCommit(real)
     try:
         assert db.adopt_episode_key("tmdb:1/S01E02", 5, "f") == "Show S01E02"
     finally:
         db._conn = real
+    assert db._conn.in_transaction
     db.commit()
+    db.close()
+    db = TrackerDB(str(tmp_path / "backfill.db"))
     assert _episode_names(db) == {"tmdb:1/S01E02"}
+    assert db.get_item("movie", "tmdb:9") is not None
+    db.close()
+
+
+def test_episode_key_own_new_row_is_not_moved_to_the_plain_key(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "tmdb:20/S01E01|fB", 7, "fB")
+    assert db.adopt_episode_key("tmdb:20/S01E01", 7, "fB", sole=True) is None
+    assert _episode_names(db) == {"tmdb:20/S01E01|fB"}
     db.close()
 
 
