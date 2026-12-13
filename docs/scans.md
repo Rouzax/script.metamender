@@ -64,6 +64,18 @@ Some exceptions:
   every month for about a year, so
   a version in your own language replaces it when one appears. A poster in
   your own language replaces it even before anyone has rated that poster.
+- **A TV show's own fields** (its score, plot, title, art and so on, not its
+  age rating) count their age from the newest episode in your library, or
+  from the show's first air date when no episode in the library has an air
+  date. While its newest episode is less than a year old, the show keeps
+  being checked: after the week, month and three months, about every three
+  months. Each new episode in your library moves that year on. Once the
+  newest episode is more than a year old, as for a show that has ended, the
+  show is settled.
+- **A show that was already settled before version 1.5.0 and is still
+  airing** is checked at the first scan after the update, then about every
+  three months. A show MetaMender first saw when it was already more than a
+  year old gets one check after about a month before that.
 - **A season's poster** follows the season's age: the air date of its first
   episode.
 - **A field MetaMender could not check** (a site did not answer) is tried
@@ -77,6 +89,13 @@ The exact schedule is in the settings: **Staleness threshold (days)** (the one y
 and **Refresh schedule (days)** (the week, month and three months; shown at the
 Advanced settings level). The [Details window](details.md)
 shows, per field, when it was last checked and when it is due next.
+
+MetaMender keeps an episode's record under its show's id (TMDB, TheTVDB, IMDb
+or TVmaze; the show's title and year when it has none of those), so the
+episodes of two shows with the same title, such as a series and its remake,
+are tracked apart. An episode's record from before version 1.5.0 moves to its
+new key at the next scan that sees the episode, with its locks, kept
+originals and check dates; there is nothing for you to do.
 
 ### After you refresh an item in Kodi
 

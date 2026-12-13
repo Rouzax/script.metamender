@@ -352,7 +352,8 @@ link points at a site but at no image, so Kodi shows nothing.
 Art is checked on the same schedule as other fields: once
 when MetaMender first sees an item, then again while the title is new, then
 never again (see [how often a field is checked](scans.md#how-often-a-field-is-checked)).
-A title that is already old gets one check. For a season, its age is that of its first episode.
+A title that is already old gets one check. For a season, its age is that of its first episode;
+for a show, that of its newest episode in your library.
 
 ### What MetaMender leaves alone
 
