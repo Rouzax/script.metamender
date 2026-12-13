@@ -754,7 +754,7 @@ def test_an_item_without_ids_fetches_nothing(picker):
 
 def test_an_item_without_a_tracker_key_is_refused_at_open(picker, monkeypatch):
     monkeypatch.setattr(artchoice.details, "_read_identity",
-                        lambda *args: ("", "", False))
+                        lambda *args, **kwargs: ("", "", False))
     assert _choose() == artchoice.NO_IDENTITY
     assert picker["fetches"] == [] and picker["windows"] == []
     assert picker["notes"] == ["not tracked"]
@@ -892,7 +892,7 @@ def test_a_set_the_scan_leaves_alone_has_no_pick(picker, monkeypatch):
 
 def test_a_second_kodi_entry_is_refused_at_open(picker, monkeypatch):
     monkeypatch.setattr(artchoice.details, "_read_identity",
-                        lambda *args: (IDENT, IDENT, True))
+                        lambda *args, **kwargs: (IDENT, IDENT, True))
     assert _choose() == artchoice.NO_IDENTITY
     assert picker["fetches"] == [] and picker["windows"] == []
     assert picker["notes"] == ["Listed twice"]
@@ -1016,3 +1016,13 @@ def test_a_season_asks_for_the_show_tmdb_id_kodi_holds_now(
     assert _choose(SEASON, 30) == artchoice.CANCELLED
     args, _kwargs = picker["fetches"][0]
     assert args[1].tmdb == "10" and args[1].season == 2
+
+
+def test_a_pick_on_a_show_does_not_ask_for_its_newest_episode(picker, monkeypatch):
+    """A key never depends on a show's age, so Choose image reads none."""
+    newest = MagicMock(return_value={5: "2026-11-01"})
+    monkeypatch.setattr(artchoice.kodi, "newest_episode_dates", newest)
+    picker["item"] = dict(SHOW_ITEM, uniqueid={"tmdb": "250000"})
+    _choose(TVSHOW, 5, POSTER_ROW)
+    assert picker["fetches"]
+    newest.assert_not_called()

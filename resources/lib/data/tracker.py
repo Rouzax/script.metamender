@@ -39,6 +39,19 @@ _CYCLE_COMPLETE_KEY = "cycle_complete"
 # The season and episode numbers at the end of an episode key's base (the
 # identity before any "|<file>").
 _EPISODE_NUMBERS = re.compile(r"S(\d{2,})E(\d{2,})$")
+# An episode key and the "|<file>" a duplicate entry adds. The key ends in
+# its SxxEyy, so the first "|" after it starts the file: a "|" in a show
+# title or a file path is part of that title or path.
+_EPISODE_KEY = re.compile(r"^(.*?S\d{2,}E\d{2,})(?:\|(.*))?$", re.DOTALL)
+
+
+def _split_episode_key(identity: str) -> tuple[str, str | None]:
+    """(the plain episode key, the file of a duplicate's "|<file>" key or
+    None). A key without an SxxEyy is returned whole."""
+    match = _EPISODE_KEY.match(identity)
+    if match is None:
+        return identity, None
+    return match.group(1), match.group(2)
 
 # The two candidate reads of the episode-key rename. Two queries rather than
 # one OR of both conditions: an OR cannot use the indexes they each need.
@@ -472,8 +485,8 @@ class TrackerDB:
         ``identity`` (without moving it), or None when it would move none."""
         if self._get_item_id("episode", identity) is not None:
             return None
-        plain, sep, _ = identity.partition("|")
-        own = bool(sep)
+        plain, own_file = _split_episode_key(identity)
+        own = own_file is not None
         plain_row = self.get_item("episode", plain) if own else None
         if plain_row is not None and plain_row["source_path"] == file_path:
             return None
@@ -493,8 +506,8 @@ class TrackerDB:
         )
         kept = []
         for row in candidates:
-            _, has_file, old_file = str(row["identity"]).partition("|")
-            if has_file:
+            _, old_file = _split_episode_key(str(row["identity"]))
+            if old_file is not None:
                 # A duplicate row of this file: kept as a duplicate, unless a
                 # full scan saw no other file with this key and the plain key
                 # is free, when the show key has removed the collision.
@@ -602,7 +615,7 @@ class TrackerDB:
         suffix = "S{:02d}E{:02d}".format(*numbers)
         result = []
         for row in rows.values():
-            base = str(row["identity"]).partition("|")[0]
+            base = _split_episode_key(str(row["identity"]))[0]
             if base.endswith((" " + suffix, "/" + suffix)):
                 result.append(row)
         return result

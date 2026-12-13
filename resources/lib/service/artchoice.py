@@ -148,7 +148,7 @@ def _reread_keys(
     if opened.media_type is SEASON:
         show_contexts = details._enrich_season(tracker, item)
     identity, scan_identity, second_entry = details._read_identity(
-        tracker, opened.media_type, item, opened.kodi_id, show_contexts)
+        tracker, opened.media_type, item, opened.kodi_id, show_contexts, with_age=False)
     if second_entry:
         return None
     return identity, scan_identity
@@ -359,7 +359,7 @@ def _gather(media_type: MediaType, kodi_id: int, field: str) -> Union[_Slot, _Re
             identity, scan_identity = keys
         else:
             identity, scan_identity, second_entry = details._read_identity(
-                tracker, media_type, item, kodi_id, show_contexts)
+                tracker, media_type, item, kodi_id, show_contexts, with_age=False)
             if second_entry:
                 return _Refusal(NO_IDENTITY, _SECOND_ENTRY)
         if not identity:

@@ -1607,6 +1607,24 @@ def test_episode_key_duplicate_row_moves_to_the_duplicate_key(tmp_path):
     db.close()
 
 
+def test_episode_key_with_a_bar_in_the_show_title_moves_as_plain(tmp_path):
+    """A "|" in a title is part of the title, not a duplicate's file."""
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "Love | Hate S01E02", 5, "f")
+    assert db.adopt_episode_key("Love | Hate (2020)/S01E02", 5, "f") == "Love | Hate S01E02"
+    assert _episode_names(db) == {"Love | Hate (2020)/S01E02"}
+    db.close()
+
+
+def test_episode_key_with_a_bar_in_the_show_title_keeps_the_duplicate(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "Love | Hate S01E02|f2", 6, "f2")
+    _old_episode(db, "Love | Hate S01E02", 5, "f")
+    assert db.adopt_episode_key("tmdb:1/S01E02|f2", 6, "f2") == "Love | Hate S01E02|f2"
+    assert _episode_names(db) == {"tmdb:1/S01E02|f2", "Love | Hate S01E02"}
+    db.close()
+
+
 def test_episode_key_reused_kodi_id_of_another_file_is_not_moved(tmp_path):
     db = TrackerDB(str(tmp_path / "backfill.db"))
     _old_episode(db, "Show S01E02", 5, "other")

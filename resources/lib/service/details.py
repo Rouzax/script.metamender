@@ -305,21 +305,23 @@ class DetailsView:
 
 def _decorate(
     tracker: TrackerDB, media_type: MediaType, item: dict[str, Any],
-    show_contexts: dict[int, ShowContext],
+    show_contexts: dict[int, ShowContext], with_age: bool = True,
 ) -> None:
     """Give the item what the scan puts on it before computing its identity
     and age: an episode its ``show_key`` from its show's context (none when
     Kodi does not list the show, so it has no identity), a show its newest
     episode date (``age_date``). A failed show context read raises
     KodiQueryError: no other key is the scan's. A failed newest-episode
-    read leaves the show's age to its first air date, as in the scan."""
+    read leaves the show's age to its first air date, as in the scan.
+    Without ``with_age`` the show's date is not asked for: a key never
+    depends on it."""
     if media_type is EPISODE:
         context = context_for(tracker, show_contexts, int(item.get("tvshowid") or -1))
         if context is None:
             item.pop("show_key", None)
         else:
             item["show_key"] = context.show_key
-    elif media_type is TVSHOW:
+    elif media_type is TVSHOW and with_age:
         tvshowid = int(item.get("tvshowid") or -1)
         if tvshowid < 0:
             return
@@ -357,7 +359,7 @@ def _holder_identity(
 
 def _read_identity(
     tracker: TrackerDB, media_type: MediaType, item: dict[str, Any], kodi_id: int,
-    show_contexts: dict[int, ShowContext],
+    show_contexts: dict[int, ShowContext], with_age: bool = True,
 ) -> tuple[str, str, bool]:
     """(the key the item's rows are under now, the key the scan uses, whether
     the item is a second Kodi entry for a file whose other entry holds the
@@ -369,12 +371,12 @@ def _read_identity(
     which need the scan's listing.
 
     The item is decorated first (_decorate), so its key and age are the
-    scan's. ``show_contexts`` holds the shows already read and takes any
+    scan's; a caller that shows no age passes ``with_age=False``. ``show_contexts`` holds the shows already read and takes any
     the holder's needs. The row's recorded Kodi id is asked about with
     lookup_item: a gone entry (a re-add) is an expected answer, not a
     warning. When Kodi does not answer, or the holder episode's show cannot
     be read, the row is read as the item's own."""
-    _decorate(tracker, media_type, item, show_contexts)
+    _decorate(tracker, media_type, item, show_contexts, with_age)
     identity = compute_identity(item, media_type)
     if not identity:
         # A season of a show with no TMDB id, an episode of a show Kodi does
