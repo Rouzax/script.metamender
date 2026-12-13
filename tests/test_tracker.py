@@ -1711,3 +1711,29 @@ def test_write_back_round_trips_a_kept_original(tmp_path):
     db.keep_original("movie", "Heat (1995)", "poster", "other")
     db.write_back_slot("movie", "Heat (1995)", "poster", saved)
     assert tuple(db._conn.execute(raw).fetchone()) == start
+
+
+def test_show_ids_by_kodi_id(tmp_path):
+    tracker = TrackerDB(str(tmp_path / "t.db"))
+    tracker.upsert_item("tvshow", "tmdb:1", title="A", kodi_id=1, tmdb_id="1",
+                        tvdb_id="2")
+    tracker.update_last_seen("tvshow", "tmdb:1", "2026-12-13")
+    tracker.upsert_item("tvshow", "B (2020)", title="B", kodi_id=2, imdb_id="tt3")
+    tracker.upsert_item("tvshow", "no id", title="C")
+    tracker.upsert_item("episode", "ep", title="E", kodi_id=9, tmdb_id="5")
+    result = tracker.get_show_ids_by_kodi_id()
+    tracker.close()
+    assert result == {
+        1: {"identity": "tmdb:1", "last_seen": "2026-12-13", "tmdb": "1", "tvdb": "2"},
+        2: {"identity": "B (2020)", "last_seen": "", "imdb": "tt3"},
+    }
+
+
+def test_show_ids_by_kodi_id_leaves_out_a_shared_kodi_id(tmp_path):
+    tracker = TrackerDB(str(tmp_path / "t.db"))
+    tracker.upsert_item("tvshow", "old", title="Old", kodi_id=4, tmdb_id="7")
+    tracker.upsert_item("tvshow", "new", title="New", kodi_id=4, tmdb_id="8")
+    tracker.upsert_item("tvshow", "other", title="Other", kodi_id=5, tmdb_id="9")
+    result = tracker.get_show_ids_by_kodi_id()
+    tracker.close()
+    assert set(result) == {5}

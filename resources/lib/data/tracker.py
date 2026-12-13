@@ -1456,6 +1456,32 @@ class TrackerDB:
         )
         return {row["kodi_id"]: row["tvdb_id"] for row in cursor.fetchall()}
 
+    def get_show_ids_by_kodi_id(self) -> dict[int, dict[str, str]]:
+        """Kodi id -> the ids MetaMender recorded for that TV show.
+
+        Keys ``tmdb``, ``tvdb`` and ``imdb`` appear only when non-empty;
+        ``identity`` and ``last_seen`` (empty when never seen) let the caller
+        tell whether the row is still the show Kodi lists under that id. A
+        Kodi id held by more than one tvshow row is left out: a removed
+        show's row keeps its id until pruned and Kodi reuses ids, so no row
+        can be trusted to be the current show.
+        """
+        rows = self._conn.execute(
+            "SELECT kodi_id, identity, tmdb_id, tvdb_id, imdb_id, last_seen "
+            "FROM items WHERE media_type = 'tvshow' AND kodi_id IS NOT NULL"
+        ).fetchall()
+        held = [int(r["kodi_id"]) for r in rows]
+        recorded: dict[int, dict[str, str]] = {}
+        for row in rows:
+            entry = {"identity": str(row["identity"]),
+                     "last_seen": str(row["last_seen"] or "")}
+            for key, column in (("tmdb", "tmdb_id"), ("tvdb", "tvdb_id"),
+                                ("imdb", "imdb_id")):
+                if row[column]:
+                    entry[key] = str(row[column])
+            recorded[int(row["kodi_id"])] = entry
+        return {k: v for k, v in recorded.items() if held.count(k) == 1}
+
     def get_tracked_show_ids(self) -> frozenset[int]:
         """Kodi ids of every TV show the tracker knows."""
         cursor = self._conn.execute(
