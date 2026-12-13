@@ -91,4 +91,12 @@
       });
     });
   });
+
+  // The hero animation loops on its own; for visitors who asked for less
+  // motion it stays on its still, the mended episode.
+  var hero = document.querySelector(".hero-screenshot video");
+  if (hero && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    hero.removeAttribute("autoplay");
+    hero.pause();
+  }
 })();

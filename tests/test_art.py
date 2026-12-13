@@ -130,6 +130,18 @@ def test_social_preview_is_1280x640():
     assert Image.open(DOCS_ASSETS + "social-preview.png").size == (1280, 640)
 
 
+def test_before_after_animation_is_built():
+    # The README shows the GIF; the landing page plays the MP4 and shows the
+    # still until it starts.
+    gif = Image.open(DOCS_ASSETS + "before-after.gif")
+    assert gif.size[0] == 800 and gif.n_frames > 1
+    assert Image.open(SITE_IMAGES + "before-after.png").size == (1280, 640)
+    with open(SITE_IMAGES + "before-after.mp4", "rb") as handle:
+        assert handle.read(12)[4:8] == b"ftyp"
+    with open("README.md") as handle:
+        assert "docs/assets/before-after.gif" in handle.read()
+
+
 def test_site_images_match_docs_assets():
     for name in ("wordmark-on-dark.png", "social-preview.png"):
         with open(DOCS_ASSETS + name, "rb") as a, open(SITE_IMAGES + name, "rb") as b:

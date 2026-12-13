@@ -189,7 +189,8 @@ h2 {
     margin-bottom: 2.4rem;
 }
 
-.hero-screenshot img {
+.hero-screenshot img,
+.hero-screenshot video {
     margin: 0 auto;
     max-width: 900px;
     width: 100%;

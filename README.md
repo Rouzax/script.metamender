@@ -7,6 +7,10 @@
 
 <p align="center"><strong>No gaps. No stale scores. Age ratings you can trust.</strong></p>
 
+<p align="center">
+  <img src="docs/assets/before-after.gif" alt="An episode as the scraper left it (title Episode 3, no plot, a frame grab, a first-week score of 9.4 from 12 votes, the US rating TV-MA) turning into the same episode after MetaMender (its real title, a plot, the official still, a score of 8.0 from 151 votes, the Dutch age rating 16)" width="800">
+</p>
+
 MetaMender is a Kodi add-on that quietly improves your video library in the
 background:
 

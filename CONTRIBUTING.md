@@ -137,8 +137,12 @@ not part of the unit tests.
   `tests/test_docs_site.py` and `tests/test_landing_page.py` check them.
 - Screenshots are retaken with `python3 docker/scripts/screenshots.py`
   (see `docker/README.md`); every window needs a scene.
-- The icon, window textures, wordmark, banner and fanart are drawn by
-  `python3 docs/art/build_art.py`.
+- The icon, window textures, wordmark, banner, social preview, fanart and
+  the before-and-after animation are drawn by `python3 docs/art/build_art.py`.
+  Besides Pillow and segno it needs rsvg-convert, ffmpeg, the Noto Sans
+  Display font and an internet connection: the promotional art downloads an
+  episode still and backdrop from TMDB's image server (no API key) into
+  `_temp/art-tmdb/`, which is never committed (`docs/art/promo.py`).
 
 ### Project structure
 
