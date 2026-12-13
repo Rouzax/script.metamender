@@ -125,16 +125,24 @@ if _project_root not in sys.path:
 
 @pytest.fixture
 def kodi_stubs(tmp_path: Any) -> Generator[Dict[str, MagicMock], None, None]:
-    """Provide fresh Kodi stubs with tmp_path-backed xbmcvfs."""
+    """Provide fresh Kodi stubs with tmp_path-backed xbmcvfs.
+
+    The xbmc stub is shared by every test on a worker, so a JSON-RPC answer
+    a test installs is put back afterwards: left in place, it answers the
+    next test's calls."""
     xbmcvfs = _make_xbmcvfs_stub(str(tmp_path))
     sys.modules["xbmcvfs"] = xbmcvfs
-    yield {
-        "xbmc": _xbmc,
-        "xbmcaddon": _xbmcaddon,
-        "xbmcgui": _xbmcgui,
-        "xbmcvfs": xbmcvfs,
-    }
-    sys.modules["xbmcvfs"] = MagicMock()
+    json_rpc = _xbmc.executeJSONRPC
+    try:
+        yield {
+            "xbmc": _xbmc,
+            "xbmcaddon": _xbmcaddon,
+            "xbmcgui": _xbmcgui,
+            "xbmcvfs": xbmcvfs,
+        }
+    finally:
+        _xbmc.executeJSONRPC = json_rpc
+        sys.modules["xbmcvfs"] = MagicMock()
 
 
 @pytest.fixture

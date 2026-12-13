@@ -18,7 +18,7 @@ from resources.lib.engine.protect import fingerprint
 from resources.lib.engine.scan import (
     _extract_fields,
     extract_ids,
-    _item_title,
+    item_title,
     _plan_writes,
     run_scan,
 )
@@ -290,26 +290,26 @@ def test_content_age_days_bare_year_is_none():
 
 
 # ---------------------------------------------------------------------------
-# Unit tests: _item_title
+# Unit tests: item_title
 # ---------------------------------------------------------------------------
 
 
 class TestItemTitle:
     def test_movie_uses_title(self):
         item = {"title": "My Movie"}
-        assert _item_title(item, MOVIE) == "My Movie"
+        assert item_title(item, MOVIE) == "My Movie"
 
     def test_tvshow_uses_title(self):
         item = {"title": "My Show"}
-        assert _item_title(item, TVSHOW) == "My Show"
+        assert item_title(item, TVSHOW) == "My Show"
 
     def test_episode_formats_season_episode(self):
         item = {"showtitle": "Breaking Bad", "season": 3, "episode": 7}
-        assert _item_title(item, EPISODE) == "Breaking Bad S03E07"
+        assert item_title(item, EPISODE) == "Breaking Bad S03E07"
 
     def test_episode_pads_single_digits(self):
         item = {"showtitle": "Lost", "season": 1, "episode": 1}
-        assert _item_title(item, EPISODE) == "Lost S01E01"
+        assert item_title(item, EPISODE) == "Lost S01E01"
 
 
 # ---------------------------------------------------------------------------

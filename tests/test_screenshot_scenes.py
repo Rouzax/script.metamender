@@ -9,9 +9,12 @@ from __future__ import annotations
 import json
 import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
+
+from resources.lib.ui.artpicker_window import picker_entries
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = ROOT / "resources" / "skins" / "Default" / "1080i"
@@ -21,7 +24,8 @@ SCENES = json.loads((HELPER / "scenes.json").read_text(encoding="utf-8"))
 SHOTS = ROOT / "docs" / "screenshots"
 
 GROUPS = {"setup", "update-now", "attention", "details", "library", "help"}
-KINDS = {"help", "setup", "details", "attention", "progress", "corner-bar", "context"}
+KINDS = {"help", "setup", "details", "attention", "progress", "corner-bar", "context",
+         "artpicker"}
 
 
 def test_every_window_has_a_scene():
@@ -137,18 +141,100 @@ def test_details_scenes_focus_rows_their_demo_item_has(demo):
         focused = [r for r in rows if r.key == scene["focus"]]
         assert focused, name
         if scene.get("button"):
-            assert focused[0].action, f"{name}: the focused row has no button"
+            assert focused[0].actions, f"{name}: the focused row has no button"
 
 
-def test_movie_set_demo_preset_builds_title_row(demo):
+def _art_row_scenes(demo):
+    """(scene name, focused row) of each Details scene focused on a row
+    that offers Choose image."""
+    from resources.lib.ui.details_model import ACTION_CHOOSE, build_rows
+    found = []
+    for name, scene in SCENES.items():
+        if scene["kind"] != "details":
+            continue
+        media_type, item, item_row, fs_map, keep, language = demo.PRESETS[scene["preset"]]()
+        rows = build_rows(media_type, item, item_row, fs_map, keep, demo.TODAY,
+                          language=language)
+        row = next(r for r in rows if r.key == scene["focus"])
+        if ACTION_CHOOSE in row.actions:
+            found.append((name, row))
+    return found
+
+
+def test_a_scene_shows_an_art_row_with_every_action_and_its_preview(demo):
+    """docs/details.md shows the buttons of an art row the user chose an
+    image for: Restore original, Unlock and Choose image, with the chosen
+    image (real fanart.tv art) as its preview."""
+    from resources.lib.ui.details_model import ACTION_CHOOSE, ACTION_RESTORE, ACTION_UNLOCK
+    rows = [row for _, row in _art_row_scenes(demo)]
+    assert any(row.locked and row.actions == (ACTION_RESTORE, ACTION_UNLOCK, ACTION_CHOOSE)
+               and row.image == demo.DRAGON_CHOSEN_FANART for row in rows)
+
+
+def _strings():
+    po = (ROOT / "resources/language/resource.language.en_gb/strings.po").read_text()
+    strings = {int(k): v for k, v in re.findall(r'msgctxt "#(\d+)"\nmsgid "(.*)"', po)}
+    return lambda i: strings.get(i, "")
+
+
+def _picker_rows_on_screen() -> int:
+    """How many list entries the picker shows at once: its list's height
+    over its item height (script-metamender-artpicker.xml)."""
+    root = ET.parse(WINDOWS / "script-metamender-artpicker.xml").getroot()
+    lst = root.find(".//control[@id='50']")
+    return int(lst.findtext("height")) // int(lst.find("itemlayout").get("height"))
+
+
+_LANGUAGES = {"de": "German", "en": "English"}
+
+
+def test_picker_scenes_show_groups_and_their_markers(demo):
+    """The poster picker lists three language groups with the image Kodi
+    holds and a different one the scan would pick, and no notes. The wide
+    one is the fanart the art row shows locked: Now on that image, no pick
+    and the locked note. Every image is a real fanart.tv one; the list
+    tiles are its previews."""
+    from resources.lib.engine.art import WEB_FANART, classify
+    lang = _strings()
+    scenes = {name: scene for name, scene in SCENES.items() if scene["kind"] == "artpicker"}
+    assert {bool(scene.get("wide")) for scene in scenes.values()} == {False, True}
+    for name, scene in scenes.items():
+        assert scene["window"] == "script-metamender-artpicker.xml", name
+        view = demo.picker_view(scene, lang, lambda code: _LANGUAGES.get(code, ""))
+        rows = [row for group in view.groups for row in group.rows]
+        assert sum(row.now for row in rows) == 1, name
+        if view.wide:
+            assert [row.url for row in rows if row.now] == [demo.DRAGON_CHOSEN_FANART]
+            assert not any(row.pick for row in rows), name
+            assert view.notes == [lang(32809)], name
+        else:
+            assert [g.label for g in view.groups] == ["German", "Without text", "English"]
+            assert [row.url for row in rows if row.now] == [demo.DRAGON_POSTER]
+            assert sum(row.pick for row in rows) == 1, name
+            assert not any(row.now and row.pick for row in rows), name
+            # The pick is on the first screen; Now may be below it.
+            entries = picker_entries(view)
+            pick = next(i for i, e in enumerate(entries) if e.row is not None and e.row.pick)
+            assert pick < _picker_rows_on_screen(), name
+            assert view.notes == [], name
+        assert all(classify(row.url) == WEB_FANART and "/preview/" in row.tile
+                   for row in rows), name
+        assert all("{" not in text for text in (view.heading, view.sub)), name
+
+
+def test_movie_set_demo_preset_builds_its_rows(demo):
+    """The set keeps its name for its information folder, has a plot
+    MetaMender wrote (with Restore original) and lists the movie it moved
+    in from a duplicate set."""
     from resources.lib.data.media_types import SET
     from resources.lib.ui.details_model import build_rows
     media_type, item, item_row, fs_map, keep, language = demo.PRESETS["movie_set"]()
     assert media_type is SET
     rows = {r.key: r for r in build_rows(media_type, item, item_row, fs_map, keep,
                                          demo.TODAY, language=language)}
-    title = rows["title"]
-    assert title.group == "updated" and title.action == "restore"
+    assert rows["title"].group == "left" and rows["title"].actions == ("keep",)
+    plot = rows["plot"]
+    assert plot.group == "updated" and plot.actions == ("restore",)
     ids = [text for _, text in rows["ids"].lines]
     assert any("moved here from" in text for text in ids)
 

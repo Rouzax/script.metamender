@@ -10,9 +10,9 @@ import pytest
 
 from resources.lib.data import kodi
 from resources.lib.data.identity import compute_identity
-from resources.lib.data.libraries import ART_SOURCE_FANART
+from resources.lib.data.libraries import ART_SOURCE_FANART, LibraryConfig
 from resources.lib.data.localart import EXISTS, MISSING, UNREACHABLE
-from resources.lib.data.media_types import EPISODE, MOVIE, SEASON, TVSHOW
+from resources.lib.data.media_types import EPISODE, MOVIE, SEASON, SET, TVSHOW
 from resources.lib.data.nfo import NFO
 from resources.lib.data.tracker import (
     REASON_CHANGED_OUTSIDE,
@@ -22,11 +22,32 @@ from resources.lib.data.tracker import (
     REASON_NOTHING,
     REASON_OTHER_ART,
     REASON_UNCHECKED,
+    TrackerDB,
 )
-from resources.lib.engine.art import Poster
+from resources.lib.engine import scan
+from resources.lib.engine.art import TEXT_ART_FIELDS, Poster
+from resources.lib.engine.artpick import (
+    SlotInputs,
+    choose_art,
+    english_allowed,
+    season_tie_break_for,
+)
 from resources.lib.engine.breaker import CircuitBreaker
+from resources.lib.engine.chain import TRANSIENT
+from resources.lib.engine.fetch import _fetch_season
+from resources.lib.engine.ids import _Ids, known_ids
 from resources.lib.engine.protect import fingerprint
-from resources.lib.engine.scan import run_scan, settings_fingerprint
+from resources.lib.engine.scan import (
+    candidate_fields,
+    folder_language_rules,
+    item_fields,
+    run_scan,
+    scans_sets,
+    settings_fingerprint,
+)
+from resources.lib.engine.scanctx import LANGUAGE_FIELDS, _Pacer, _ScanCtx
+from resources.lib.service import artchoice, details
+from resources.lib.service.artchoice import Opened
 from resources.lib.utils import FanartAuthError, TransientProviderError
 from tests.conftest import one_library
 from tests.test_scan import (  # noqa: F401 (autouse fixture)
@@ -275,8 +296,6 @@ def test_nfo_item_own_thumb_still_refreshed(mock_season, mock_update, tmp_path, 
 
 
 def test_restore_original_puts_frame_grab_back(tmp_path, kodi_stubs):
-    from resources.lib.service import details
-
     item = _episode(FRAME_GRAB)
     identity = compute_identity(item, EPISODE)
     tracker = _make_tracker(tmp_path)
@@ -342,8 +361,6 @@ def test_transient_movie_answer_records_no_collection(
 
 
 def test_set_candidate_fields():
-    from resources.lib.data.media_types import SET
-    from resources.lib.engine.scan import candidate_fields, item_fields
     assert candidate_fields(SET, frozenset({"plot", "poster", "main_title"})) == []
     assert candidate_fields(SET, frozenset({"movie_set"})) == ["plot", "title"]
     fields = frozenset({"movie_set", "poster", "fanart", "clearlogo", "characterart",
@@ -353,7 +370,6 @@ def test_set_candidate_fields():
 
 
 def test_scans_sets_needs_an_included_library_with_movie_sets():
-    from resources.lib.engine.scan import scans_sets
     assert scans_sets(one_library({"movie_set"})) is True
     assert scans_sets(one_library({"movie_set"}, included=False)) is False
     assert scans_sets(one_library({"plot", "poster"})) is False
@@ -812,7 +828,6 @@ def test_excluded_season_is_counted_as_excluded_not_no_show_id(tmp_path, kodi_st
 def test_empty_season_poster_filled(
     mock_show, mock_posters, mock_update, tmp_path, kodi_stubs
 ):
-    from resources.lib.engine import scan as scan_module
 
     mock_show.return_value = dict(_tmdb_tvshow_response(), posters=[],
                                   season_air_dates={1: "2025-01-01"})
@@ -835,7 +850,7 @@ def test_empty_season_poster_filled(
     assert fs_map["poster"]["source"] == "tmdb"
     assert keep["poster"]["original"] == ""
     # A season's NFO is its show's tvshow.nfo.
-    scan_module.nfo_state.assert_called_with("tvshow", SHOW_FOLDER)
+    scan.nfo_state.assert_called_with("tvshow", SHOW_FOLDER)
 
 
 @patch("resources.lib.data.kodi.update_item", return_value=True)
@@ -977,8 +992,6 @@ def test_season_listing_new_only_drops_excluded_seasons_before_the_loop(
     as excluded and dropped with the listing, with no per-season write."""
     from dataclasses import replace
 
-    from resources.lib.data.libraries import LibraryConfig
-    from resources.lib.data.tracker import TrackerDB
     mock_show.return_value = dict(_tmdb_tvshow_response(), season_air_dates={})
     mock_posters.return_value = [_tmdb(SEASON_POSTER, "en")]
     main = _libs(frozenset({"poster"})).libraries[0]
@@ -1140,10 +1153,6 @@ def test_season_of_a_show_tmdb_does_not_have_is_answered_empty(
 def test_fetch_season_with_tmdb_disabled_is_transient(mock_show, mock_posters):
     from unittest.mock import MagicMock
 
-    from resources.lib.engine.chain import TRANSIENT
-    from resources.lib.engine.fetch import _fetch_season
-    from resources.lib.engine.ids import _Ids
-    from resources.lib.engine.scanctx import _Pacer, _ScanCtx
 
     breaker = CircuitBreaker()
     breaker.disable("tmdb")
@@ -1408,22 +1417,20 @@ def test_english_pick_changed_outside_is_not_ours_any_more(
 
 
 def test_english_allowed_rules():
-    from resources.lib.engine.scan import _english_allowed
-
     ours = {"source": "tmdb:english", "written_value": fingerprint(EN_POSTER)}
-    assert _english_allowed("poster", {"poster": ""}, {}, {}, set())
-    assert _english_allowed("poster", {"poster": FRAME_GRAB}, {}, {}, set())
-    assert _english_allowed("poster", {"poster": "smb://nas/poster.jpg"}, {}, {}, {"poster"})
-    assert not _english_allowed("poster", {"poster": "smb://nas/poster.jpg"}, {}, {}, set())
-    assert not _english_allowed("poster", {"poster": EN_POSTER}, {}, {}, set())
-    assert _english_allowed("poster", {"poster": EN_POSTER}, ours, {}, set())
+    assert english_allowed("poster", {"poster": ""}, {}, {}, set())
+    assert english_allowed("poster", {"poster": FRAME_GRAB}, {}, {}, set())
+    assert english_allowed("poster", {"poster": "smb://nas/poster.jpg"}, {}, {}, {"poster"})
+    assert not english_allowed("poster", {"poster": "smb://nas/poster.jpg"}, {}, {}, set())
+    assert not english_allowed("poster", {"poster": EN_POSTER}, {}, {}, set())
+    assert english_allowed("poster", {"poster": EN_POSTER}, ours, {}, set())
     # A pick MetaMender wrote in another language is not an English pick.
-    assert not _english_allowed(
+    assert not english_allowed(
         "poster", {"poster": EN_POSTER}, dict(ours, source="tmdb"), {}, set())
     # Kodi holds something else than the English pick.
-    assert not _english_allowed("poster", {"poster": NL_POSTER}, ours, {}, set())
+    assert not english_allowed("poster", {"poster": NL_POSTER}, ours, {}, set())
     # field_keep's written_fp outlives field_status's.
-    assert _english_allowed(
+    assert english_allowed(
         "poster", {"poster": NL_POSTER}, ours, {"written_fp": fingerprint(NL_POSTER)}, set())
 
 
@@ -1717,6 +1724,24 @@ def test_season_tie_break_never_beats_more_likes(tmp_path, kodi_stubs):
         2: [_fanart(_batch_url("c", batch + 100), "en", likes=1)],
     }}
     assert _fanart_season_scan(tmp_path, answer, "", seasons=(1, 2)) == liked
+
+
+def test_season_scan_writes_the_shared_pick(tmp_path, kodi_stubs):
+    """The Choose image picker's marker is artpick.choose_art: on the same
+    show answer it is the poster a season scan writes."""
+
+    batch = 0x60000000
+    lone, together = _batch_url("a", batch + 10 * 86400), _batch_url("b", batch)
+    answer = {"show": {}, "seasons": {
+        1: [_fanart(lone, "en", likes=3), _fanart(together, "en", likes=3)],
+        2: [_fanart(_batch_url("c", batch + 100), "en", likes=1)],
+    }}
+    slot = SlotInputs("poster", "fanart", "en-US", "", "", True,
+                      season_tie_break_for(answer, 1, [1, 2]))
+
+    pick = choose_art(slot, {"posters": []}, lambda: answer["seasons"][1])
+
+    assert pick.url == _fanart_season_scan(tmp_path, answer, "", seasons=(1, 2)) == together
 
 
 @patch("resources.lib.data.kodi.update_item", return_value=True)
@@ -2070,3 +2095,82 @@ def test_missing_other_art_is_filled(mock_movie, mock_fanart, mock_update, tmp_p
     tracker.close()
 
     assert _written(mock_update, "landscape") == FANART_NL
+
+
+# ---------------------------------------------------------------------------
+# A pick on an item no scan has tracked yet
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("new_only", [False, True])
+@patch("resources.lib.data.kodi.update_item", return_value=True)
+@patch("resources.lib.providers.tmdb.fetch_movie")
+def test_scan_after_a_pick_on_an_untracked_item(
+    mock_movie, mock_update, new_only, tmp_path, kodi_stubs,
+):
+    """The row the pick created is taken up like a new item's (a library
+    update scan still selects it), and the picked poster stays locked and
+    unsampled."""
+
+    local = "smb://server/movies/poster.jpg"
+    item = _movie(local)
+    identity = compute_identity(item, MOVIE)
+    tracker = _make_tracker(tmp_path)
+    opened = Opened(MOVIE, item["movieid"], "poster", identity, identity, local,
+                    item["title"])
+    with patch.object(artchoice.kodi, "get_item_by_id", return_value=dict(item)), \
+            patch.object(artchoice.kodi, "update_item", return_value=True):
+        assert artchoice.write_pick(tracker, opened, NL_POSTER, "tmdb") == artchoice.PICKED
+
+    picked = dict(item, poster=NL_POSTER)
+    mock_movie.side_effect = _movie_fetch([_tmdb(EN_POSTER, "nl")])
+    libs = _libs(frozenset({"poster", "plot"}), _DUTCH)
+    if new_only:
+        with patch("resources.lib.data.kodi.get_all_items",
+                   return_value=[{"movieid": item["movieid"]}]), \
+                patch("resources.lib.engine.scan.get_item_by_id",
+                      return_value=dict(picked)):
+            run_scan(MOVIE, tracker, libs, "k", _make_settings(), new_only=True)
+    else:
+        _scan_movies(tracker, libs, [picked])
+    fs_map = _fs(tracker, MOVIE, item)
+    row = tracker.get_item("movie", identity)
+    locked = tracker.locked_fields("movie", identity)
+    tracker.close()
+
+    assert _written(mock_update, "plot") == "Great movie"
+    assert _written(mock_update, "poster") is None
+    assert "poster" in locked
+    assert _count(fs_map, "poster") == 0
+    assert fs_map["poster"]["source"] == "tmdb:user"
+    assert _count(fs_map, "plot") == 1
+    assert row["kodi_id"] == item["movieid"]
+    assert row["last_seen"] is not None
+
+
+# --- Helpers the Choose image picker shares with the scan ---------------------
+
+def test_a_folder_without_a_language_fills_text_and_text_art_only():
+    assert folder_language_rules("nl-NL", "en-US") == ("nl-NL", frozenset())
+    language, fill_only = folder_language_rules("", "en-US")
+    assert language == "en-US"
+    assert fill_only == LANGUAGE_FIELDS | TEXT_ART_FIELDS
+    assert "keyart" not in fill_only and "poster" in fill_only
+
+
+def test_item_nfo_state_reads_a_seasons_show_and_a_sets_members():
+    asked = []
+    with patch.object(scan, "nfo_state", lambda kind, path: asked.append((kind, path)) or NFO), \
+            patch.object(scan, "set_nfo_state", lambda files: asked.append(files) or NFO):
+        assert scan.item_nfo_state(MOVIE, {"file": "/m/Heat.mkv"}) == NFO
+        assert scan.item_nfo_state(SEASON, {"file": "/tv/Show/"}) == NFO
+        assert scan.item_nfo_state(EPISODE, {"file": "/tv/Show/e1.mkv"}) == NFO
+        assert scan.item_nfo_state(SET, {"member_files": ["/m/a.mkv", "/m/b.mkv"]}) == NFO
+    assert asked == [("movie", "/m/Heat.mkv"), ("tvshow", "/tv/Show/"),
+                     ("episode", "/tv/Show/e1.mkv"), ("/m/a.mkv", "/m/b.mkv")]
+
+
+def test_known_ids_take_kodis_typed_ids_then_the_tracker_rows():
+    stored = {"tmdb_id": "999", "imdb_id": "tt1", "tvdb_id": "81189"}
+    assert known_ids(("603", None, None, "121361"), stored) == ("603", "tt1", "81189")
+    assert known_ids((None, None, None, None), {}) == (None, None, None)

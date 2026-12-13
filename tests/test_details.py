@@ -116,6 +116,62 @@ def test_no_restore_for_missing_local_original():
     assert details.can_restore("poster", nl_poster, fs, web)
 
 
+def test_restore_offered_for_a_local_original_a_pick_replaced():
+    """A pick keeps the image it replaced, an existing local file included:
+    that file can come back. A scan never replaces an existing local file,
+    so its kept local original is one that no longer exists."""
+    picked = "https://image.tmdb.org/t/p/original/pick.jpg"
+    keep = {"poster": {"has_original": True, "original": "smb://h/p.jpg",
+                       "written_fp": fingerprint(picked)}}
+    user = {"written_value": fingerprint(picked), "source": "tmdb:user"}
+    scan = {"written_value": fingerprint(picked), "source": "tmdb"}
+    assert details.can_restore("poster", picked, user, keep)
+    assert not details.can_restore("poster", picked, scan, keep)
+
+
+def _picked_over_local(db):
+    picked = "https://image.tmdb.org/t/p/original/pick.jpg"
+    db.set_locked("movie", IDENT, "poster", True)
+    db.keep_original("movie", IDENT, "poster", "smb://h/Heat/poster.jpg")
+    db.set_written_fp("movie", IDENT, "poster", fingerprint(picked))
+    db.record_pick("movie", IDENT, "poster", fingerprint(picked), "tmdb:user")
+    db.commit()
+    return {"poster": picked, "title": "Heat", "file": "smb://h/Heat/Heat.mkv"}
+
+
+def test_restore_puts_back_the_local_file_a_pick_replaced(db):
+    item = _picked_over_local(db)
+    with patch.object(details.kodi, "get_item_by_id", return_value=item), \
+            patch.object(details, "local_art_state", return_value="exists") as state, \
+            patch.object(details.kodi, "update_item", return_value=True) as upd:
+        assert details.restore_field(db, MOVIE, 7, IDENT, "poster") == details.RESTORED
+    state.assert_called_once_with("smb://h/Heat/poster.jpg", "smb://h/Heat/Heat.mkv")
+    assert upd.call_args.kwargs["poster"] == "smb://h/Heat/poster.jpg"
+    assert db.get_keep("movie", IDENT)["poster"]["locked"] is True
+
+
+def test_restore_writes_nothing_when_the_local_original_is_gone(db):
+    item = _picked_over_local(db)
+    before = db.get_field_status_map("movie", IDENT)["poster"]
+    with patch.object(details.kodi, "get_item_by_id", return_value=item), \
+            patch.object(details, "local_art_state", return_value="missing"), \
+            patch.object(details.kodi, "update_item", return_value=True) as upd:
+        result = details.restore_field(db, MOVIE, 7, IDENT, "poster")
+    assert result == details.ORIGINAL_GONE
+    upd.assert_not_called()
+    assert db.get_keep("movie", IDENT)["poster"]["locked"] is True
+    assert db.get_field_status_map("movie", IDENT)["poster"] == before
+
+
+def test_restore_of_web_art_does_not_check_files(db):
+    _setup(db, "poster", "https://example.org/p.jpg",
+           "https://image.tmdb.org/t/p/original/new.jpg")
+    with patch.object(details, "local_art_state") as state:
+        result, _ = _run(db, "poster", "https://image.tmdb.org/t/p/original/new.jpg")
+    assert result == details.RESTORED
+    state.assert_not_called()
+
+
 def test_no_original_is_not_restorable(db):
     db.set_written_fp("movie", IDENT, "plot", fingerprint("new plot"))
     db.commit()
@@ -338,7 +394,7 @@ def test_open_details_movie_shows_its_rows_and_writes_nothing(opened):
     assert _keys(view)[0] == "ids"
     assert set(_keys(view)) == {"ids", "plot", "title", "genre", "studio", "country",
                                 "runtime", "mpaa"}
-    assert next(r for r in view.rows if r.key == "plot").action == "restore"
+    assert next(r for r in view.rows if r.key == "plot").actions == ("restore",)
     assert session.identity == "tmdb:949"
     assert opened["notes"] == []
     tracker = TrackerDB(opened["db_path"])
@@ -432,11 +488,12 @@ def test_details_on_the_second_entry_of_a_file_is_read_only(
     details.open_details("movie", "8")
 
     session, view = opened["shown"][0]
-    assert [r.key for r in view.rows if r.action] == []
+    assert [r.key for r in view.rows if r.actions] == []
     assert ("", _PO_STRINGS[32789]) in view.rows[0].lines
     with patch.object(details.kodi, "update_item", return_value=True) as upd:
         for row in view.rows:
-            session.run_action(row)
+            for action in row.actions:
+                session.run_action(row, action)
     upd.assert_not_called()
     assert opened["calls"]["acquire"] == 0
 
@@ -450,7 +507,7 @@ def test_details_on_the_entry_that_holds_the_row_is_unchanged(
 
     session, view = opened["shown"][0]
     assert session.identity == identity
-    assert next(r for r in view.rows if r.key == "plot").action == "restore"
+    assert next(r for r in view.rows if r.key == "plot").actions == ("restore",)
     assert ("", _PO_STRINGS[32789]) not in view.rows[0].lines
 
 
@@ -506,7 +563,7 @@ def _restorable(opened):
 def test_session_restore_takes_the_scan_lock(opened):
     session, row = _restorable(opened)
     with patch.object(details.kodi, "update_item", return_value=True) as upd:
-        session.run_action(row)
+        session.run_action(row, row.actions[0])
     assert upd.call_args.kwargs["plot"] == "old plot"
     assert opened["calls"]["acquire"] == 1 and opened["calls"]["release"] == 1
     tracker = TrackerDB(opened["db_path"])
@@ -520,7 +577,7 @@ def test_session_restore_changed_value_tells_the_user(opened):
     edited = dict(MOVIE_ITEM, plot="edited")
     with patch.object(details.kodi, "get_item_by_id", return_value=edited), \
             patch.object(details.kodi, "update_item") as upd:
-        session.run_action(row)
+        session.run_action(row, row.actions[0])
     upd.assert_not_called()
     assert opened["notes"] == [_LANG[32590]]
 
@@ -529,7 +586,7 @@ def test_session_restore_while_a_scan_runs_writes_nothing(opened):
     session, row = _restorable(opened)
     opened["calls"]["lock_free"] = False
     with patch.object(details.kodi, "update_item") as upd:
-        session.run_action(row)
+        session.run_action(row, row.actions[0])
     upd.assert_not_called()
     assert opened["notes"] == ["A scan is already running"]
     assert opened["calls"]["release"] == 0
@@ -544,10 +601,41 @@ def test_session_unlock(opened):
     details.open_details("movie", "7")
     session, view = opened["shown"][0]
     row = next(r for r in view.rows if r.key == "genre")
-    assert row.action == "unlock"
-    session.run_action(row)
+    assert row.actions == ("unlock",)
+    session.run_action(row, row.actions[0])
     view = session.load()
-    assert next(r for r in view.rows if r.key == "genre").action == "keep"
+    assert next(r for r in view.rows if r.key == "genre").actions == ("keep",)
+
+
+def test_session_runs_the_action_pressed_not_the_first(opened):
+    """A locked restorable row offers Restore original and Unlock; the
+    press decides which runs."""
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("movie", "tmdb:949", "Heat", kodi_id=7)
+    tracker.keep_original("movie", "tmdb:949", "plot", "old plot")
+    tracker.set_written_fp("movie", "tmdb:949", "plot", fingerprint("new plot"))
+    tracker.set_locked("movie", "tmdb:949", "plot", True)
+    tracker.commit()
+    tracker.close()
+    details.open_details("movie", "7")
+    session, view = opened["shown"][0]
+    row = next(r for r in view.rows if r.key == "plot")
+    assert row.actions == ("restore", "unlock")
+    with patch.object(details.kodi, "update_item") as upd:
+        session.run_action(row, "unlock")
+    upd.assert_not_called()
+    plot = next(r for r in session.load().rows if r.key == "plot")
+    assert plot.actions == ("restore",) and not plot.locked
+
+
+def test_session_choose_image_opens_the_picker(opened):
+    from resources.lib.service import artchoice
+
+    details.open_details("movie", "7")
+    session, view = opened["shown"][0]
+    with patch.object(artchoice, "choose_image", return_value=artchoice.PICKED) as choose:
+        assert session.choose_image(view.rows[1]) is None
+    choose.assert_called_once_with(session, view.rows[1])
 
 
 @pytest.mark.parametrize("failure", ["refused", "raised"])
@@ -563,17 +651,17 @@ def test_session_unlock_failure_tells_the_user(opened, failure):
     patched = ({"return_value": False} if failure == "refused"
                else {"side_effect": sqlite3.OperationalError("database is locked")})
     with patch.object(TrackerDB, "set_locked", **patched):
-        session.run_action(row)
+        session.run_action(row, row.actions[0])
     assert opened["notes"] == [_PO_STRINGS[32596]]
     view = session.load()
-    assert next(r for r in view.rows if r.key == "genre").action == "unlock"
+    assert next(r for r in view.rows if r.key == "genre").actions == ("unlock",)
 
 
 def test_session_restore_lock_failure_tells_the_user(opened):
     session, row = _restorable(opened)
     with patch.object(TrackerDB, "set_locked", return_value=False), \
             patch.object(details.kodi, "update_item") as upd:
-        session.run_action(row)
+        session.run_action(row, row.actions[0])
     upd.assert_not_called()
     assert opened["notes"] == [_PO_STRINGS[32595]]
 
@@ -592,7 +680,7 @@ def test_open_details_reads_the_row_a_scan_would_adopt(opened):
 
     session, view = opened["shown"][0]
     assert session.identity == "Heat"
-    assert next(r for r in view.rows if r.key == "plot").action == "restore"
+    assert next(r for r in view.rows if r.key == "plot").actions == ("restore",)
     tracker = TrackerDB(opened["db_path"])
     assert tracker.get_item("movie", "tmdb:949") is None
     assert tracker.get_item("movie", "Heat") is not None
@@ -661,15 +749,23 @@ def test_session_restore_episode_rekey_failure_tells_the_user(opened, monkeypatc
     session, row = _restorable(opened)
     monkeypatch.setattr(details, "restore_field",
                         lambda *a, **k: details.EPISODES_NOT_MOVED)
-    session.run_action(row)
+    session.run_action(row, row.actions[0])
     assert opened["notes"] == [_PO_STRINGS[32605]]
+
+
+def test_session_restore_of_a_gone_local_file_says_so(opened, monkeypatch):
+    session, row = _restorable(opened)
+    monkeypatch.setattr(details, "restore_field",
+                        lambda *a, **k: details.ORIGINAL_GONE)
+    session.run_action(row, row.actions[0])
+    assert opened["notes"] == [_PO_STRINGS[32820]]
 
 
 def test_session_restore_of_a_rating_is_a_plain_no(opened, monkeypatch):
     session, row = _restorable(opened)
     monkeypatch.setattr(details, "restore_field",
                         lambda *a, **k: details.NOT_RESTORABLE)
-    session.run_action(row)
+    session.run_action(row, row.actions[0])
     assert opened["notes"] == [_PO_STRINGS[32606]]
 
 
@@ -677,7 +773,7 @@ def test_session_unlock_while_a_scan_runs_says_so_without_waiting(opened):
     session, row = _locked_genre(opened)
     opened["calls"]["lock_free"] = False
     with patch.object(details, "unlock_field") as unlock:
-        session.run_action(row)
+        session.run_action(row, row.actions[0])
     unlock.assert_not_called()
     assert opened["notes"] == ["A scan is already running"]
     assert opened["calls"]["release"] == 0
@@ -685,7 +781,7 @@ def test_session_unlock_while_a_scan_runs_says_so_without_waiting(opened):
 
 def test_session_unlock_holds_the_scan_lock(opened):
     session, row = _locked_genre(opened)
-    session.run_action(row)
+    session.run_action(row, row.actions[0])
     assert opened["calls"]["acquire"] == 1 and opened["calls"]["release"] == 1
     assert opened["notes"] == []
 
@@ -727,10 +823,10 @@ def test_locked_field_of_a_switched_off_group_is_listed_without_a_next_scan(open
     session, view = opened["shown"][0]
     assert set(_keys(view)) == {"ids", "plot", "genre"}
     row = next(r for r in view.rows if r.key == "genre")
-    assert row.action == "unlock"
-    session.run_action(row)
+    assert row.actions == ("unlock",)
+    session.run_action(row, row.actions[0])
     row = next(r for r in session.load().rows if r.key == "genre")
-    assert row.action == ""
+    assert row.actions == ()
     assert row.hint == _PO_STRINGS[32602]
 
 
@@ -751,13 +847,14 @@ def test_stale_identity_after_an_adoption_is_resolved_on_reload(opened):
     assert tracker.adopt_identity("movie", "tmdb:949", 7) == "Heat"
     tracker.close()
     with patch.object(details.kodi, "update_item", return_value=True) as upd:
-        session.run_action(row)
+        session.run_action(row, row.actions[0])
         upd.assert_not_called()
         assert opened["notes"] == [_PO_STRINGS[32590]]
         assert "changed" not in _PO_STRINGS[32590].split(":")[0]
         view = session.reload()
         assert session.identity == "tmdb:949"
-        session.run_action(next(r for r in view.rows if r.key == "plot"))
+        plot = next(r for r in view.rows if r.key == "plot")
+        session.run_action(plot, plot.actions[0])
     assert upd.call_args.kwargs["plot"] == "old plot"
 
 
@@ -830,12 +927,12 @@ def test_session_keep_this_value(opened):
     details.open_details("movie", "7")
     session, view = opened["shown"][0]
     row = next(r for r in view.rows if r.key == "genre")
-    assert row.action == "keep"
-    session.run_action(row)
+    assert row.actions == ("keep",)
+    session.run_action(row, row.actions[0])
     assert opened["notes"] == []
     assert opened["calls"]["release"] == 1
     genre = next(r for r in session.load().rows if r.key == "genre")
-    assert genre.action == "unlock" and genre.group == "left"
+    assert genre.actions == ("unlock",) and genre.group == "left"
 
 
 def test_session_keep_failure_tells_the_user(opened):
@@ -847,7 +944,7 @@ def test_session_keep_failure_tells_the_user(opened):
     session, view = opened["shown"][0]
     row = next(r for r in view.rows if r.key == "genre")
     with patch.object(TrackerDB, "set_locked", return_value=False):
-        session.run_action(row)
+        session.run_action(row, row.actions[0])
     assert opened["notes"] == [_PO_STRINGS[32627]]
 
 
@@ -1045,7 +1142,7 @@ def test_set_details_of_a_previously_managed_set_keeps_its_history(opened, monke
     session, view = opened["shown"][0]
     assert session.identity == "collection:1001"
     assert _keys(view) == ["ids", "title"]
-    assert view.rows[1].action == "unlock"
+    assert view.rows[1].actions == ("unlock",)
 
 
 def test_set_details_lists_moves(opened, monkeypatch):

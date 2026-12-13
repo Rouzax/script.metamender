@@ -613,6 +613,30 @@ def test_describe_duplicate_with_a_move_stays_duplicate(monkeypatch):
     assert plan.reason == LEFT_DUPLICATE and plan.managed_setid == 1
 
 
+def test_describe_managed_set_counts_the_movies_a_merge_moves_in(monkeypatch):
+    """The set's NFO state reads the files the scan's set pass reads
+    (sets.member_files_after): its own counted members and the movies the
+    merge moves into it."""
+    members, tracker = _duplicate_case({})
+    plan = _describe(monkeypatch, [M(1, "Toy Story"), M(2, "Toy Story Bros.")], members,
+                     tracker, 1)
+    assert plan.reason is None
+    assert plan.member_files == tuple(sorted(m["file"] for m in members))
+    # Nothing moves while movie 3 is the user's.
+    members, tracker = _duplicate_case(
+        {"tmdb:1003": {"kodi_id": 3, "to_setid": 1, "locked": 1}})
+    plan = _describe(monkeypatch, [M(1, "Toy Story"), M(2, "Toy Story Bros.")], members,
+                     tracker, 1)
+    assert plan.member_files == (members[0]["file"], members[1]["file"])
+
+
+def test_member_files_after_adds_the_moved_movies_once():
+    from resources.lib.engine.sets import member_files_after
+    assert member_files_after(("/b.mkv", "/a.mkv"), [{"file": "/c.mkv"}, {"file": "/a.mkv"}]) \
+        == ("/a.mkv", "/b.mkv", "/c.mkv")
+    assert member_files_after(("/a.mkv",), []) == ("/a.mkv",)
+
+
 def test_describe_shared_set_names_the_managed_set(monkeypatch):
     # Favourites holds a movie of another collection, so it is shared.
     members = [_movie(1, 1, KIDS), _movie(2, 2, KIDS), _movie(3, 2, KIDS), _movie(4, 2, KIDS)]

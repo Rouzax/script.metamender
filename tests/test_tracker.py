@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from unittest.mock import patch
 
 from resources.lib.constants import SCHEMA_VERSION
-from resources.lib.data.tracker import TrackerDB
+from resources.lib.data import tracker as tracker_mod
+from resources.lib.data.tracker import SlotState, TrackerDB
 
 
 def test_create_db(tmp_path):
@@ -379,7 +381,6 @@ from datetime import date
 
 
 def test_record_field_fetch_increments_count(tmp_path, kodi_stubs):
-    from resources.lib.data.tracker import TrackerDB
     t = TrackerDB(str(tmp_path / "t.db"))
     t.upsert_item("movie", "Air", kodi_id=1, tmdb_id="1")
     t.record_field_fetch("movie", "Air", "plot", next_retry="2026-07-01", source="tmdb")
@@ -392,7 +393,6 @@ def test_record_field_fetch_increments_count(tmp_path, kodi_stubs):
 
 
 def test_reset_field_clock(tmp_path, kodi_stubs):
-    from resources.lib.data.tracker import TrackerDB
     t = TrackerDB(str(tmp_path / "t.db"))
     t.upsert_item("movie", "Air", kodi_id=1, tmdb_id="1")
     t.record_field_fetch("movie", "Air", "plot", next_retry="2026-07-01")
@@ -405,7 +405,6 @@ def test_reset_field_clock(tmp_path, kodi_stubs):
 
 
 def test_reset_field_clock_records_written_value_and_keeps_old(tmp_path, kodi_stubs):
-    from resources.lib.data.tracker import TrackerDB
     t = TrackerDB(str(tmp_path / "t.db"))
     t.upsert_item("movie", "Air", kodi_id=1, tmdb_id="1")
     t.record_field_fetch("movie", "Air", "plot", next_retry="2026-07-01", written_value="a")
@@ -541,9 +540,6 @@ CREATE TABLE scan_state (key TEXT PRIMARY KEY, value TEXT);
 
 
 def test_older_schema_is_recreated(tmp_path, monkeypatch):
-    import sqlite3
-    from resources.lib.data import tracker as tracker_mod
-
     path = str(tmp_path / "v2.db")
     conn = sqlite3.connect(path)
     conn.executescript(_V2_SCHEMA_SQL)
@@ -1516,3 +1512,202 @@ def test_set_seen_is_replaced_until_locked(tmp_path):
     assert db.get_set_seen("tmdb:1") == {
         "kodi_id": 71, "setid": 6, "seen_on": "2026-11-02", "locked": 1}
     db.close()
+
+
+# ----------------------------------------------------------------------
+# Setter success reporting, pick provenance and slot write-back
+# ----------------------------------------------------------------------
+
+
+class _FailingConn:
+    """Connection stand-in whose execute raises, as a locked database does."""
+
+    def __init__(self, real):
+        self._real = real
+
+    def execute(self, *args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+def _tracked(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    db.upsert_item("movie", "Heat (1995)", kodi_id=1, tmdb_id="1")
+    return db
+
+
+def _fail_writes(db):
+    db._conn = _FailingConn(db._conn)
+
+
+def test_keep_original_reports_success(tmp_path):
+    db = _tracked(tmp_path)
+    assert db.keep_original("movie", "Heat (1995)", "poster", "a") is True
+    _fail_writes(db)
+    assert db.keep_original("movie", "Heat (1995)", "poster", "b") is False
+
+
+def test_set_written_fp_reports_success(tmp_path):
+    db = _tracked(tmp_path)
+    assert db.set_written_fp("movie", "Heat (1995)", "poster", "fp") is True
+    _fail_writes(db)
+    assert db.set_written_fp("movie", "Heat (1995)", "poster", "fp2") is False
+
+
+def test_record_field_reason_reports_success(tmp_path):
+    db = _tracked(tmp_path)
+    assert db.record_field_reason("movie", "Heat (1995)", "poster", "r") is True
+    db._conn = _FailingConn(db._conn)
+    db._get_item_id = lambda *a: 1
+    assert db.record_field_reason("movie", "Heat (1995)", "poster", "r2") is False
+
+
+def test_record_field_reason_untracked_is_success(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    assert db.record_field_reason("movie", "Nope", "poster", "r") is True
+    assert db._conn.execute("SELECT COUNT(*) FROM field_status").fetchone()[0] == 0
+
+
+def test_record_pick_sets_value_and_source(tmp_path):
+    db = _tracked(tmp_path)
+    assert db.record_pick("movie", "Heat (1995)", "poster", "fp1", "fanart:user")
+    db.commit()
+    row = db.get_field_status_map("movie", "Heat (1995)")["poster"]
+    assert row["written_value"] == "fp1"
+    assert row["source"] == "fanart:user"
+    assert row["fetch_count"] == 0
+
+
+def test_record_pick_leaves_the_clock_alone(tmp_path):
+    db = _tracked(tmp_path)
+    db.record_field_fetch("movie", "Heat (1995)", "poster", next_retry="2027-01-01",
+                          source="tmdb", settings_fp="sfp", fallback_recheck=True)
+    db.record_field_fetch("movie", "Heat (1995)", "poster", next_retry="2027-01-01",
+                          source="tmdb", settings_fp="sfp", fallback_recheck=True)
+    db.record_field_fetch("movie", "Heat (1995)", "poster", next_retry="2027-01-01",
+                          source="tmdb", settings_fp="sfp")
+    db._conn.execute("UPDATE field_status SET fetch_count = 3, fallback_checks = 2")
+    db.commit()
+    cols = ("fetch_count", "next_retry", "settings_fp", "fallback_checks")
+    before = {c: db.get_field_status_map("movie", "Heat (1995)")["poster"][c] for c in cols}
+    db.record_pick("movie", "Heat (1995)", "poster", "fp1", "fanart:user")
+    db.commit()
+    after = {c: db.get_field_status_map("movie", "Heat (1995)")["poster"][c] for c in cols}
+    assert after == before
+    assert before["fetch_count"] == 3 and before["fallback_checks"] == 2
+
+
+def test_record_pick_untracked_fails_and_writes_nothing(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    assert db.record_pick("movie", "Nope", "poster", "fp1", "x") is False
+    assert db._conn.execute("SELECT COUNT(*) FROM field_status").fetchone()[0] == 0
+
+
+def test_read_slot_tells_whether_the_item_is_tracked(tmp_path):
+    db = _tracked(tmp_path)
+    assert db.read_slot("movie", "Heat (1995)", "poster").tracked is True
+    assert db.read_slot("movie", "Nope", "poster").tracked is False
+
+
+def test_read_slot_of_an_untracked_item_keeps_its_keep_row(tmp_path):
+    """An item without a row can still have a field_keep row (keep rows are
+    keyed by identity); the snapshot carries it and no status."""
+    db = _tracked(tmp_path)
+    assert db.read_slot("movie", "Nope", "poster") == SlotState(None, None, False)
+    db.set_locked("movie", "Nope", "poster", True)
+    saved = db.read_slot("movie", "Nope", "poster")
+    assert saved.tracked is False and saved.status is None
+    assert saved.keep is not None and saved.keep["locked"] is True
+
+
+def test_record_pick_reports_a_failed_write(tmp_path):
+    db = _tracked(tmp_path)
+    _fail_writes(db)
+    db._get_item_id = lambda *a: 1
+    with patch.object(tracker_mod, "log") as log:
+        assert db.record_pick("movie", "Heat (1995)", "poster", "fp1", "fanart:user") is False
+    log.exception.assert_called_once()
+    assert log.exception.call_args.kwargs["event"] == "tracker.error"
+
+
+def test_write_back_slot_reports_a_failed_write(tmp_path):
+    db = _tracked(tmp_path)
+    saved = db.read_slot("movie", "Heat (1995)", "poster")
+    _fail_writes(db)
+    with patch.object(tracker_mod, "log") as log:
+        assert db.write_back_slot("movie", "Heat (1995)", "poster", saved) is False
+    log.exception.assert_called_once()
+    assert log.exception.call_args.kwargs["event"] == "tracker.error"
+
+
+def test_write_back_removes_an_item_row_the_pick_created(tmp_path):
+    db = _tracked(tmp_path)
+    saved = db.read_slot("movie", "New (2020)", "poster")
+    db.upsert_item("movie", "New (2020)", "New")
+    db.set_locked("movie", "New (2020)", "poster", True)
+    db.record_pick("movie", "New (2020)", "poster", "fp1", "fanart:user")
+    db.record_field_reason("movie", "New (2020)", "poster", "locked")
+    assert db.write_back_slot("movie", "New (2020)", "poster", saved) is True
+    db.commit()
+    assert db.get_item("movie", "New (2020)") is None
+    assert db.get_keep("movie", "New (2020)") == {}
+    assert db._conn.execute(
+        "SELECT COUNT(*) FROM field_status").fetchone()[0] == len(
+        db.get_field_status_map("movie", "Heat (1995)"))
+    assert db.get_item("movie", "Heat (1995)") is not None
+
+
+def test_write_back_removes_a_created_keep_row(tmp_path):
+    db = _tracked(tmp_path)
+    saved = db.read_slot("movie", "Heat (1995)", "poster")
+    assert saved.keep is None and saved.status is None
+    db.set_locked("movie", "Heat (1995)", "poster", True)
+    db.keep_original("movie", "Heat (1995)", "poster", "old")
+    db.set_written_fp("movie", "Heat (1995)", "poster", "fp")
+    db.record_pick("movie", "Heat (1995)", "poster", "fp1", "fanart:user")
+    db.record_field_reason("movie", "Heat (1995)", "poster", "picked")
+    assert db.write_back_slot("movie", "Heat (1995)", "poster", saved) is True
+    db.commit()
+    assert "poster" not in db.get_keep("movie", "Heat (1995)")
+    row = db.get_field_status_map("movie", "Heat (1995)")["poster"]
+    assert row["written_value"] is None
+    assert row["source"] is None
+    assert row["last_reason"] is None
+    assert row["fetch_count"] == 0
+
+
+def test_write_back_restores_lock_original_and_has_original(tmp_path):
+    db = _tracked(tmp_path)
+    db.set_written_fp("movie", "Heat (1995)", "poster", "a")
+    db.record_field_fetch("movie", "Heat (1995)", "poster", next_retry="2027-01-01",
+                          source="tmdb", written_value="v0", reason="r0")
+    db.set_locked("movie", "Heat (1995)", "poster", True)
+    db.commit()
+    raw = "SELECT original, has_original, locked, written_fp FROM field_keep"
+    start_keep = tuple(db._conn.execute(raw).fetchone())
+    assert start_keep[1] == 0
+    saved = db.read_slot("movie", "Heat (1995)", "poster")
+    db.set_locked("movie", "Heat (1995)", "poster", False)
+    db.keep_original("movie", "Heat (1995)", "poster", ["x", "y"])
+    db.set_written_fp("movie", "Heat (1995)", "poster", "b")
+    db.record_pick("movie", "Heat (1995)", "poster", "fp1", "fanart:user")
+    db.record_field_reason("movie", "Heat (1995)", "poster", "picked")
+    db.write_back_slot("movie", "Heat (1995)", "poster", saved)
+    db.commit()
+    assert tuple(db._conn.execute(raw).fetchone()) == start_keep
+    row = db.get_field_status_map("movie", "Heat (1995)")["poster"]
+    assert (row["written_value"], row["source"], row["last_reason"]) == ("v0", "tmdb", "r0")
+
+
+def test_write_back_round_trips_a_kept_original(tmp_path):
+    db = _tracked(tmp_path)
+    db.keep_original("movie", "Heat (1995)", "poster", ["é", ""])
+    db.commit()
+    raw = "SELECT original, has_original FROM field_keep"
+    start = tuple(db._conn.execute(raw).fetchone())
+    saved = db.read_slot("movie", "Heat (1995)", "poster")
+    db.keep_original("movie", "Heat (1995)", "poster", "other")
+    db.write_back_slot("movie", "Heat (1995)", "poster", saved)
+    assert tuple(db._conn.execute(raw).fetchone()) == start

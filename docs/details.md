@@ -97,7 +97,7 @@ from fanart.tv**, **Image from another website**, **Local image file**,
 
 **Restore original** puts the earlier art back and locks the
 field, as for text. It is not offered when the earlier art was a local file
-that no longer exists.
+that no longer exists, except after a pick (see [Choose image](#choose-image)).
 
 Art that changed outside MetaMender, by your hand or another add-on, is
 locked with a padlock and the reason **Changed outside MetaMender, left as
@@ -108,6 +108,98 @@ MetaMender treats the art Kodi holds as the one it first saw, and may then
 replace it with a better one. See
 [Art and episode thumbs](libraries.md#art-and-episode-thumbs) for
 what MetaMender changes and what it leaves alone.
+
+## Choose image
+
+**Choose image** lets you pick an art image yourself from the ones TMDB and
+fanart.tv have for the item. It is on every art row (**Poster**,
+**Fanart**, **Clear logo** and the others), of a movie, show, season or
+movie set; an **Episode thumb** has none, since the sites have at most one
+still per episode. Select the row and move right to the buttons.
+
+![A fanart you chose earlier, with Restore original, the unlock button and Choose image](screenshots/details/details-art-row.png)
+
+Pressing it shows "Looking up images..." while MetaMender asks both sites;
+Back stops the lookup. While a scan is running it says "A scan is already
+running" and does nothing; try again when the scan is done.
+
+![The Choose image window for the poster of a movie set in a German library: the German poster is MetaMender's pick](screenshots/details/details-choose-image.png)
+
+The window lists the images on the left, grouped by language in the order
+MetaMender tries them for the item's library: for a poster, the library's
+(or folder's) language first, then its fallback language, then images
+without text; for fanart, images without text come first. **English** is
+listed too, even where MetaMender itself uses English only to fill empty
+art: as the last group, or in its own place when English is the library's,
+the folder's or the fallback language. Key art never has text, so it has
+only the group without text. Each row names the site and its score: TMDB's
+rating and number of votes, or the number of likes on fanart.tv. The right
+side shows the selected image large, with its language and, for fanart.tv,
+whether it is HD or SD.
+
+Two markers help you choose:
+
+- **Now** is the image Kodi has for this slot now.
+- **MetaMender's pick** is the image MetaMender would choose itself at the
+  next scan. When it would leave the image alone there is no pick, and a
+  line under the heading says why: the image is locked, it was changed
+  outside MetaMender, it is a local file or from another website, MetaMender
+  only fills it when it is empty, MetaMender does not manage this image
+  (for example because its tick is off for the library), or the media folder
+  could not be read. There is no pick either when TMDB or fanart.tv could
+  not be reached: the list is then incomplete, and the line says which site
+  is missing.
+
+For wide art (fanart, landscape, banners and clear logos), the image fills the
+top of the right side, with its details under it:
+
+![The Choose image window for fanart you chose and locked: no MetaMender's pick, and the line under the heading says why](screenshots/details/details-choose-image-wide.png)
+
+Select an image and choose **Use this image**. MetaMender writes it to
+Kodi and locks the slot, so no scan replaces it. The row then shows the
+padlock, and **From** says "TMDB (chosen by you)" or "fanart.tv (chosen by
+you)". **Close** or Back changes nothing. This works on an item
+MetaMender has not checked yet too: its first scan then handles the other
+fields as for any new item and leaves your image alone.
+
+After a pick:
+
+- **Restore original** puts back the image from before MetaMender changed
+  the slot, and keeps the slot locked. Picking again does not change which
+  image that is: it is never one of your earlier picks. When that image was
+  a local file, such as a `poster.jpg` beside the video, MetaMender checks
+  the file is still there when you press the button. If it is gone, nothing
+  changes and a notification says "The original image file is gone, so
+  there is nothing to restore."; the slot keeps your pick and stays locked.
+- **Let MetaMender update this again** unlocks the slot: the next scan
+  (or **Update now**) may replace your image with MetaMender's own pick.
+- **Choose image** again replaces your pick with another one.
+
+### When the window does not open
+
+Instead of the window, a notification says:
+
+| Message | What it means |
+|---|---|
+| The images could not be fetched. Try again later. | TMDB or fanart.tv could not be reached, and the other had no images. |
+| No images were found for this item. | The sites answered, but have no image of this type for the item. |
+| TMDB rejected the API key. Check the TMDB API key setting. | Check the key under [TMDB](settings.md#tmdb) on the **Providers** tab of the settings. |
+| No TMDB API key configured | No TMDB API key is set, so TMDB was not asked, and fanart.tv had no images. Enter your key under [TMDB](settings.md#tmdb) on the **Providers** tab of the settings. |
+| This item has no TMDB or fanart.tv id to look images up with. | MetaMender knows none of the ids the sites are asked with: TMDB's id, for a show or season TheTVDB's, for a movie set its TMDB collection. Scans look ids up, so this can change after the next one. |
+| MetaMender does not track this item, so it cannot keep a chosen image. | For example a season of a show without a TMDB id, or a movie set MetaMender has never managed. |
+| Item not found | The item or movie set is no longer in Kodi's library, for example because it was removed while the Details window was open. |
+| Kodi lists this file twice. MetaMender manages its other entry, so nothing can be changed here. | Use Details on the other entry of the same video file. |
+
+When only one site answered, the window still opens with that site's
+images, and a line under the heading says which site could not be reached
+(or that TMDB rejected the key, or that no TMDB key is set).
+
+After **Use this image**, nothing is changed and a notification says why
+when a scan started while the window was open ("A scan is already
+running"), when the image or the item changed while the window was open
+("the image changed since this window opened"), when Kodi did not accept
+the image, when the choice could not be saved, or when something else went
+wrong.
 
 ## Ids
 
@@ -155,7 +247,8 @@ notice than one with no plot.
 
 A field can be **locked**: MetaMender then leaves it alone, in scans, in
 Update now and after a settings change. There are two ways to lock one, and
-the button under the field shows the one that applies.
+the buttons under the field show the ones that apply. Art you pick with
+[Choose image](#choose-image) is locked as well.
 
 ### Keep this value
 
@@ -182,15 +275,21 @@ trailer or tagline you do not want.
 
 A locked field has a padlock beside it in the list, and shows **Let
 MetaMender update this again**. That removes the lock; MetaMender checks the
-field at the next scan and may update it again.
+field at the next scan and may update it again. A locked field that still
+holds the value MetaMender wrote also keeps **Restore original**, which puts
+the old value back and leaves the field locked.
 
 ![A locked field, with the way to unlock it](screenshots/details/details-unlock.png)
 
 Restore is only offered while the field still holds the value MetaMender wrote,
 so it never overwrites a newer value of your own or from a re-scrape. Ratings
 cannot be locked or restored: MetaMender adds its own rating entries beside
-your scraper's, which stay. A field switched off for the item's library has no button,
-since MetaMender does not touch it anyway.
+your scraper's, which stay. A field switched off for the item's library is
+listed only while it is locked (or just unlocked), so the lock stays in
+reach; it has no **Keep this value**, since MetaMender does not touch it
+anyway. An art row keeps **Choose image** in every state; for art
+MetaMender does not manage, the window simply shows no **MetaMender's
+pick**.
 
 Restoring a show's title also moves MetaMender's records of its episodes along
 with it; should that fail, a notification says so.
@@ -204,7 +303,7 @@ A movie set's window shows the fields MetaMender manages for the set while
 like any other field: where it came from, what it replaced, when it is
 checked again, and the lock.
 
-![The Details window for a movie set](screenshots/details/details-movie-set.png)
+![The Details window for a movie set, its Ids entry showing the TMDB collection and a movie moved in from a duplicate set](screenshots/details/details-movie-set.png)
 
 - **Restore original** on the **Title** puts back the name the set had when
   you ticked **Movie sets** (usually your scraper's) and locks it, so

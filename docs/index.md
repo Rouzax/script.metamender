@@ -84,7 +84,7 @@ New here? [Install](install.md) MetaMender, then walk through the
 | [Libraries](libraries.md) | Each library's choices: language, what to fill, which rating to show, where plots and titles come from, original titles, art, the age rating country, movie sets |
 | [Scans](scans.md) | When MetaMender scans, how often a field is checked, what you see |
 | [Update now](update-now.md) | Refreshing one item, show or season right away |
-| [The Details window](details.md) | Why a field looks the way it does; Restore original and the lock |
+| [The Details window](details.md) | Why a field looks the way it does; Restore original and the lock; Choose image |
 | [Age ratings](age-ratings.md) | Countries, where ratings come from, what is kept |
 | [Coming from EU Certification Fixer](coming-from-eu-cert-fixer.md) | Switching over |
 | [Settings](settings.md) | The settings for the whole add-on |
