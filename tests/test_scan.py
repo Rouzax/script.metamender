@@ -8306,3 +8306,120 @@ class TestShowAgeDate:
 
         dates.assert_not_called()
         assert stats["processed"] == 0
+
+
+class TestShowAge:
+    """A show's age counts from its newest episode, and a show still airing
+    keeps being sampled every last schedule step until it settles."""
+
+    def test_age_date_counts_from_the_newest_episode(self):
+        from resources.lib.engine.maturity import FETCH_NOW, FINAL, decide_field
+        from resources.lib.engine.scan import content_age_days
+
+        show = {"premiered": "2010-01-01", "age_date": "2026-12-01"}
+        age = content_age_days(show, TVSHOW, "2026-12-13")
+        assert age == 12
+        assert decide_field(age, 1, "2026-12-01", "2026-12-13", 365) == FETCH_NOW
+        del show["age_date"]
+        age = content_age_days(show, TVSHOW, "2026-12-13")
+        assert decide_field(age, 1, "2026-12-01", "2026-12-13", 365) == FINAL
+
+    def test_age_date_must_be_a_full_date(self):
+        from resources.lib.engine.scan import age_date
+
+        assert age_date({"premiered": "2010-01-01", "age_date": "2026"}, TVSHOW) == "2010-01-01"
+        assert age_date({"premiered": "2010-01-01", "age_date": ""}, TVSHOW) == "2010-01-01"
+        assert age_date({"premiered": "2010-01-01"}, TVSHOW) == "2010-01-01"
+        assert age_date({}, TVSHOW) == ""
+
+    def test_future_age_date_is_young(self):
+        from resources.lib.engine.maturity import compute_next_due
+        from resources.lib.engine.scan import age_date, content_age_days
+
+        show = {"premiered": "2010-01-01", "age_date": "2027-02-01"}
+        assert content_age_days(show, TVSHOW, "2026-12-13") == -50
+        assert compute_next_due(
+            4, (7, 30, 90), age_date(show, TVSHOW), 365, "2026-12-13",
+            jitter=0, repeat_last=True,
+        ) == "2027-03-13"
+
+    @staticmethod
+    def _seed(tracker, item, media_type, count, next_retry):
+        identity = compute_identity(item, media_type)
+        kodi_id = item["tvshowid"] if media_type is TVSHOW else item["movieid"]
+        tracker.upsert_item(media_type.name, identity, kodi_id=kodi_id,
+                            tmdb_id=item["uniqueid"]["tmdb"])
+        for _ in range(count):
+            tracker.record_field_fetch(
+                media_type.name, identity, "plot", next_retry=next_retry,
+                settings_fp=_fp("plot", media_type),
+            )
+        tracker.commit()
+        return identity
+
+    def _scan_show(self, tracker, item, newest):
+        with patch("resources.lib.providers.tmdb.fetch_tvshow",
+                   return_value=_tmdb_tvshow_response()) as fetch, \
+                patch("resources.lib.data.kodi.newest_episode_dates", return_value=newest), \
+                patch("resources.lib.data.kodi.update_item", return_value=True), \
+                patch("resources.lib.engine.maturity.random.randint", return_value=0):
+            run_scan(TVSHOW, tracker, _libs(frozenset({"plot"})), "k", _make_settings(),
+                     items=[item])
+        return fetch
+
+    def test_running_show_age_date_samples_an_undated_field(self, tmp_path, kodi_stubs):
+        item = _make_tvshow_item()
+        item["premiered"] = "2010-01-01"
+        tracker = _make_tracker(tmp_path)
+        identity = self._seed(tracker, item, TVSHOW, 4, None)
+        fetch = self._scan_show(tracker, item, {10: _today_minus(12)})
+        row = tracker.get_field_status("tvshow", identity, "plot")
+        tracker.close()
+
+        assert fetch.called
+        assert row["fetch_count"] == 5
+        assert row["next_retry"] == _today_plus(90)
+
+    def test_running_show_rule_needs_an_age_date(self, tmp_path, kodi_stubs):
+        item = _make_tvshow_item()
+        item["premiered"] = "2010-01-01"
+        tracker = _make_tracker(tmp_path)
+        identity = self._seed(tracker, item, TVSHOW, 4, None)
+        fetch = self._scan_show(tracker, item, {})
+        row = tracker.get_field_status("tvshow", identity, "plot")
+        tracker.close()
+
+        assert not fetch.called
+        assert row["fetch_count"] == 4
+        assert row["next_retry"] is None
+
+    def test_young_show_past_its_schedule_repeats_the_last_step(self, tmp_path, kodi_stubs):
+        item = _make_tvshow_item()
+        item["premiered"] = _today_minus(30)
+        tracker = _make_tracker(tmp_path)
+        identity = self._seed(tracker, item, TVSHOW, 3, "2020-01-01")
+        self._scan_show(tracker, item, {})
+        row = tracker.get_field_status("tvshow", identity, "plot")
+        tracker.close()
+
+        assert row["fetch_count"] == 4
+        assert row["next_retry"] == _today_plus(90)
+
+    @patch("resources.lib.data.kodi.update_item", return_value=True)
+    @patch("resources.lib.providers.tmdb.fetch_movie")
+    def test_young_movie_past_its_schedule_waits_for_the_settle_date(
+        self, mock_fetch, _mock_update, tmp_path, kodi_stubs
+    ):
+        mock_fetch.return_value = _tmdb_movie_response()
+        item = _make_movie_item()
+        item["premiered"] = _today_minus(30)
+        tracker = _make_tracker(tmp_path)
+        identity = self._seed(tracker, item, MOVIE, 3, "2020-01-01")
+        with patch("resources.lib.engine.maturity.random.randint", return_value=0):
+            run_scan(MOVIE, tracker, _libs(frozenset({"plot"})), "k", _make_settings(),
+                     items=[item])
+        row = tracker.get_field_status("movie", identity, "plot")
+        tracker.close()
+
+        assert row["fetch_count"] == 4
+        assert row["next_retry"] == _today_plus(335)

@@ -204,6 +204,7 @@ from resources.lib.engine.maturity import (
     FETCH_NOW,
     FINAL,
     apply_fallback_recheck,
+    apply_running_show,
     compute_next_due,
     decide_certification,
     decide_field,
@@ -374,15 +375,36 @@ def _make_stats() -> dict[str, Any]:
     }
 
 
+def _full_date(value: Any) -> bool:
+    try:
+        date.fromisoformat(str(value or ""))
+    except ValueError:
+        return False
+    return True
+
+
+def age_date(item: dict[str, Any], media_type: MediaType) -> str:
+    """The date a field's age counts from: a show's newest episode date
+    (``age_date``) when it has a full one, else the item's own release date.
+    ``premiered`` itself is never replaced: it is a field metamender
+    compares and writes."""
+    newest = item.get("age_date")
+    if _full_date(newest):
+        return str(newest)
+    return str(item.get(media_type.date_field) or "")
+
+
 def content_age_days(
     item: dict[str, Any], media_type: MediaType, today: str
 ) -> int | None:
-    """Age of the content in days from its release date, or None if unknown.
+    """Age of the content in days from age_date(), or None if unknown.
 
-    Uses the release date (premiered/firstaired), never dateadded. Returns None
-    when the date is missing or not a full ISO date.
+    Uses a release date (premiered/firstaired, a show's newest episode),
+    never dateadded. Returns None
+    when the date is missing or not a full ISO date; a future date gives a
+    negative age.
     """
-    raw = item.get(media_type.date_field, "")
+    raw = age_date(item, media_type)
     if not raw or len(raw) < 10:
         return None
     try:
@@ -2195,9 +2217,9 @@ def run_scan(
         if media_type is TVSHOW:
             # The show's age counts from its newest episode in the library;
             # without one, from its own first air date.
-            age_date = newest_episodes.date_for(int(item.get("tvshowid") or -1))
-            if age_date:
-                item["age_date"] = age_date
+            newest = newest_episodes.date_for(int(item.get("tvshowid") or -1))
+            if newest:
+                item["age_date"] = newest
 
         language, fill_only = folder_language_rules(folder_language, ui_language)
         if fill_only and "language_unconfigured" not in ctx.logged_once:
@@ -2249,6 +2271,12 @@ def run_scan(
         age = content_age_days(item, media_type, today)
         fs_map = tracker.get_field_status_map(media_type.name, identity)
         threshold = settings.get("stale_threshold_days", 365)
+        # A show still airing, young by its newest episode: a field it was
+        # left without a next sample date is due again (apply_running_show).
+        running = (
+            media_type is TVSHOW and _full_date(item.get("age_date"))
+            and age is not None and age < threshold
+        )
 
         fields = item_fields(candidates, media_type, identity)
         # A locked field is the user's: never fetched, written or sampled,
@@ -2307,12 +2335,16 @@ def run_scan(
                 today,
                 threshold,
             )
-            decisions[f] = apply_fallback_recheck(
-                base,
-                bool(fs.get("from_fallback")),
-                int(fs.get("fallback_checks") or 0),
+            decisions[f] = apply_running_show(
+                apply_fallback_recheck(
+                    base,
+                    bool(fs.get("from_fallback")),
+                    int(fs.get("fallback_checks") or 0),
+                    fs.get("next_retry"),
+                    today,
+                ),
+                running,
                 fs.get("next_retry"),
-                today,
             )
             if base == FINAL and decisions[f] == FETCH_NOW:
                 rechecks.add(f)
@@ -2634,7 +2666,8 @@ def run_scan(
         # Changed settings re-baseline it. Update now, and the rewrite after
         # a re-add, leave the clock of a field with history alone and record
         # only what was written: neither is a sample of the item's ageing.
-        premiered = item.get(media_type.date_field, "")
+        premiered = age_date(item, media_type)
+        repeat_last = media_type is TVSHOW and age is not None and age < threshold
         for f in nonfinal:
             outcome = outcomes[f]
             if outcome.transient:
@@ -2647,6 +2680,7 @@ def run_scan(
             new_count = 1 if f in rebaseline else int(fs.get("fetch_count") or 0) + 1
             next_due = compute_next_due(
                 new_count, ctx.schedule, premiered, threshold, today,
+                repeat_last=repeat_last,
             )
             if f in RATING_FIELDS:
                 # Rating/votes are sourced from the named-slot ratings map;
