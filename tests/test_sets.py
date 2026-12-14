@@ -583,6 +583,17 @@ def test_describe_set_uses_stored_collections_only(monkeypatch):
     assert plan.reason == LEFT_NO_MAJORITY
 
 
+def test_describe_set_marks_members_tmdb_was_not_asked_about(monkeypatch):
+    members = [_movie(i, 1, KIDS) for i in range(1, 4)]
+    plan = _describe(monkeypatch, [M(1, "Set")], members,
+                     _StoredTracker({"1001": "86066"}), 1)
+    assert plan.reason == LEFT_NO_MAJORITY and plan.unasked is True
+    # Every member answered "no collection": nothing is left to ask.
+    plan = _describe(monkeypatch, [M(1, "Set")], members,
+                     _StoredTracker({"1001": "", "1002": "", "1003": ""}), 1)
+    assert plan.reason == LEFT_NO_COLLECTION and plan.unasked is False
+
+
 def test_describe_set_of_a_set_kodi_lacks_is_none(monkeypatch):
     assert _describe(monkeypatch, [M(1, "Set")], [], _StoredTracker({}), 2) is None
 

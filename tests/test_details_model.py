@@ -771,6 +771,23 @@ def test_set_ids_row_says_why_a_set_is_left_alone(reason, name, text):
     assert ("", text) in ids.lines
 
 
+@pytest.mark.parametrize("reason", ["no_collection", "no_majority"])
+def test_set_ids_row_says_when_tmdb_was_not_asked_about_every_movie(reason):
+    ids = _set_ids(set_reason=reason, set_unasked=True)
+    assert ("", "Left alone for now: MetaMender has not yet asked TMDB about all of "
+               "its movies") in ids.lines
+    assert not any("has no collection" in text or "no TMDB collection holds" in text
+                   for _key, text in ids.lines)
+
+
+def test_movie_ids_row_says_a_readded_movie_is_no_longer_moved():
+    item = {"movieid": 7, "title": "Heat", "plot": "", "poster": "",
+            "set_move": dict(user=True, readded=True, set="Favourites")}
+    rows = build_rows(MOVIE, item, {"tmdb_id": "949"}, {}, {}, TODAY)
+    ids = next(r for r in rows if r.key == "ids")
+    assert ("", "Left in the set Favourites: MetaMender no longer moves this movie") in ids.lines
+
+
 def test_set_ids_row_names_its_collection_and_lists_moves():
     ids = _set_ids(collection_id="1001", set_moves=[
         {"title": "Heat", "from_name": "Heat Collectie", "moved_on": "2026-11-10"},
@@ -819,6 +836,7 @@ def test_set_name_kept_for_the_set_information_folder():
     title = _by_key(build_rows(SET, item, {"tmdb_id": "1001"}, fs_map, {}, TODAY))["title"]
     assert title.group == "left"
     assert dict(title.lines)["Why"] == "Named after your movie set information folder"
+    assert title.hint == "set folder"
 
 
 def test_runtime_kodi_takes_from_the_file():

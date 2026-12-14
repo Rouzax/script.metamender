@@ -1155,6 +1155,21 @@ def test_movie_details_says_the_user_moved_it(opened, monkeypatch):
     assert "Left in the set Favourites: you moved it there" in _ids_texts(view)
 
 
+def test_movie_details_after_a_readd_does_not_say_the_user_moved_it(opened, monkeypatch):
+    _with_sets(opened, monkeypatch, setid_of_heat=41)
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("movie", "tmdb:949", "Heat", kodi_id=7)
+    tracker.record_set_move("tmdb:949", 5, "Heat Collectie", 40, "2026-11-10")
+    tracker.lock_set_move("tmdb:949")
+    tracker.commit()
+    tracker.close()
+    details.open_details("movie", "7")
+    _session, view = opened["shown"][0]
+    texts = _ids_texts(view)
+    assert "Left in the set Favourites: MetaMender no longer moves this movie" in texts
+    assert "Left in the set Favourites: you moved it there" not in texts
+
+
 def test_movie_details_without_a_move_asks_kodi_nothing_about_sets(opened, monkeypatch):
     asked = []
     monkeypatch.setattr(details.kodi, "get_movie_setid", asked.append)

@@ -91,6 +91,10 @@ class SetPlan:
     member_files: tuple[str, ...]
     # For a duplicate, the managed set it merges into.
     managed_setid: Optional[int]
+    # Set only by describe_set for a set left alone for want of a collection
+    # (LEFT_NO_COLLECTION, LEFT_NO_MAJORITY): a counted member's TMDB id has
+    # no stored answer, so the next scan may still decide the set.
+    unasked: bool = False
 
 
 @dataclass(frozen=True)
@@ -1018,7 +1022,8 @@ def describe_set(setid: int, libraries: LibraryConfig, tracker: Any) -> Optional
 
     Reads only: it uses the collections already stored (a movie TMDB was
     never asked about counts for none, as one TMDB did not answer does in a
-    scan), asks no site and records nothing. For a shared set,
+    scan; ``unasked`` tells Details when that left the set alone), asks no
+    site and records nothing. For a shared set,
     ``managed_setid`` is the set that follows the collection, or, when no
     set of it is managed, another set of the collection, so Details can
     name the set it shares with.
@@ -1048,6 +1053,13 @@ def describe_set(setid: int, libraries: LibraryConfig, tracker: Any) -> Optional
         plan = replace(plan, member_files=member_files_after(plan.member_files, moved_in))
     if plan.reason == LEFT_DUPLICATE and not any(m.from_setid == setid for m in moves):
         return replace(plan, reason=LEFT_SHARED)
+    if plan.reason in (LEFT_NO_COLLECTION, LEFT_NO_MAJORITY):
+        unasked = any(
+            tmdb_id and tmdb_id not in collections
+            for m in members if int(m.get("setid") or 0) == setid
+            and _counted_library(m, libraries) is not None
+            for tmdb_id in [extract_ids(m)[0]])
+        return replace(plan, unasked=unasked)
     if plan.reason != LEFT_SHARED:
         return plan
     same = [p for p in plans if p.collection_id == plan.collection_id and p.setid != setid]

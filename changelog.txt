@@ -39,6 +39,14 @@ Improvements:
     window was open; a notification says "Nothing was saved: the item
     changed since this window opened." (string 32821) and the window
     reloads under the new key.
+  - Details says more precisely why a set or a moved movie is left
+    alone: a set named after its movie set information folder shows the
+    hint "set folder" on its Title; a set left alone because TMDB was not
+    yet asked about all of its movies says "Left alone for now" instead of
+    "TMDB has no collection" (SetPlan.unasked, set by describe_set); and a
+    movie Kodi re-added after the user's move was locked says "Left in the
+    set X: MetaMender no longer moves this movie" instead of "you moved it
+    there".
 
 Bug Fixes:
   - A set named after its set information folder is now marked as a

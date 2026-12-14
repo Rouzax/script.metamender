@@ -249,6 +249,9 @@ A set keeps its name, plot and art when:
 - **Its movies do not share one TMDB collection**: no collection holds more
   than half of them, as with a set you made by hand. A movie TMDB knows no
   collection for counts against every collection.
+- **MetaMender has not asked TMDB about all of its movies yet.** Details
+  says "Left alone for now". The next scan, or **Update now** on the set,
+  asks, and the set is then managed or shows the real reason.
 - **TMDB did not answer** when MetaMender asked for a movie's collection.
   That movie then counts for no collection in that scan, which can leave
   the set alone; MetaMender asks again at the next scan.

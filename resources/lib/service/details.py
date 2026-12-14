@@ -468,6 +468,7 @@ def _enrich_set(
     item.update(
         file=plan.file, premiered=plan.premiered, collection_id=plan.collection_id,
         member_files=plan.member_files, set_reason=plan.reason,
+        set_unasked=plan.unasked,
         set_reason_name=_set_reason_name(plan, libraries),
         set_moves=_moves_into(tracker, setid),
     )
@@ -504,7 +505,9 @@ def _moves_into(tracker: TrackerDB, setid: int) -> list[dict[str, Any]]:
 
 def _add_set_move(tracker: TrackerDB, item: dict[str, Any], movieid: int) -> None:
     """Put a movie's set move on the item (``set_move``) for its Ids row:
-    moved by MetaMender, or since put in another set by the user. Kodi is
+    moved by MetaMender, or since put in another set by the user (``readded``
+    when Kodi has since re-added the movie, so the move is no longer
+    MetaMender's to judge). Kodi is
     asked about the movie's set only when a move is recorded."""
     move = tracker.get_set_move(compute_identity(item, MOVIE))
     if move is None:
@@ -515,7 +518,10 @@ def _add_set_move(tracker: TrackerDB, item: dict[str, Any], movieid: int) -> Non
     if user_moved(move, movieid, setid):
         if setid:
             other = kodi.get_item_by_id(SET, setid)
-            item["set_move"] = {"user": True, "set": str((other or {}).get("title") or "")}
+            item["set_move"] = {
+                "user": True, "set": str((other or {}).get("title") or ""),
+                "readded": bool(move.get("locked")) and int(move.get("kodi_id") or 0) != movieid,
+            }
     elif int(move.get("kodi_id") or 0) == movieid:
         item["set_move"] = {"user": False, "from_name": move.get("from_name"),
                             "moved_on": move.get("moved_on")}

@@ -178,6 +178,11 @@ _SET_LEFT_ALONE = {
 _MOVED_HERE = 32771
 _MOVED_BY_METAMENDER = 32772
 _MOVED_BY_YOU = 32773
+# A movie Kodi re-added (a refresh) after the user's move was locked.
+_LEFT_IN_SET = 32824
+# The no-collection and no-majority reasons while TMDB was not asked about
+# every counted movie: the scan will ask, so nothing is decided yet.
+_SET_NOT_ASKED = 32823
 # The same for a movie that was in no set: MetaMender added it.
 _ADDED_HERE = 32786
 _ADDED_BY_METAMENDER = 32785
@@ -383,6 +388,8 @@ def _field_row(
             hint = lang(32549)
         elif settled:
             hint = lang(32547)
+        elif reason == REASON_SET_FOLDER:
+            hint = lang(32822)
         else:
             hint = lang(32550)
     else:
@@ -495,13 +502,16 @@ def _tvmaze_only(item: dict[str, Any]) -> bool:
 def _set_ids_lines(item: dict[str, Any], row: dict[str, Any]) -> list[tuple[str, str]]:
     """A movie set's Ids lines. The details session puts on the item what
     the set planning says of it: ``collection_id``, ``set_reason`` with
-    ``set_reason_name`` (the library or set its text names) and
+    ``set_reason_name`` (the library or set its text names),
+    ``set_unasked`` (TMDB was not asked about every counted movie) and
     ``set_moves`` (title, from_name, moved_on of each movie moved in)."""
     lines: list[tuple[str, str]] = []
     collection = item.get("collection_id") or row.get("tmdb_id")
     if collection:
         lines.append((lang(_COLLECTION), str(collection)))
     reason = _SET_LEFT_ALONE.get(str(item.get("set_reason") or ""))
+    if reason and item.get("set_unasked"):
+        reason = _SET_NOT_ASKED
     if reason:
         lines.append(("", lang(reason).format(item.get("set_reason_name") or "")))
     for move in item.get("set_moves") or ():
@@ -516,7 +526,11 @@ def _set_ids_lines(item: dict[str, Any], row: dict[str, Any]) -> list[tuple[str,
 def _movie_move_line(move: dict[str, Any]) -> tuple[str, str]:
     """A movie's set move, as the details session puts it on the item
     (``set_move``): moved or added by MetaMender, or since put in ``set`` by
-    the user. An empty ``from_name`` means the movie was in no set."""
+    the user. An empty ``from_name`` means the movie was in no set.
+    ``readded`` marks a user move recorded for an earlier Kodi movie of the
+    same file: the movie is in ``set`` and MetaMender no longer moves it."""
+    if move.get("user") and move.get("readded"):
+        return "", lang(_LEFT_IN_SET).format(move.get("set") or "")
     if move.get("user"):
         return "", lang(_MOVED_BY_YOU).format(move.get("set") or "")
     moved_on = long_date(move.get("moved_on"))
