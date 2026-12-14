@@ -1,7 +1,9 @@
 from resources.lib.constants import FALLBACK_RECHECKS
 from resources.lib.engine.maturity import (
     FETCH_NOW, SKIP_NOT_DUE, FINAL,
-    apply_fallback_recheck, compute_next_due, decide_field, fallback_recheck_due,
+    apply_fallback_recheck, apply_running_show, apply_settle_capture, compute_next_due,
+    decide_field,
+    fallback_recheck_due,
 )
 
 THRESH = 365
@@ -32,6 +34,57 @@ def test_next_due_on_schedule_uses_interval():
 def test_next_due_settle_capture_at_threshold():
     # schedule exhausted (fetch_count 4 > len 3) -> premiered + 365
     assert compute_next_due(4, (7, 30, 90), "2026-01-01", THRESH, "2026-06-19") == "2027-01-01"
+
+
+def test_next_due_repeat_last_samples_every_last_step():
+    # a running show past its schedule: today + 90, before the settle date
+    assert compute_next_due(
+        4, (7, 30, 90), "2026-11-01", THRESH, "2026-12-13", jitter=0, repeat_last=True,
+    ) == "2027-03-13"
+
+
+def test_next_due_repeat_last_never_later_than_the_settle_date():
+    assert compute_next_due(
+        4, (7, 30, 90), "2026-01-01", THRESH, "2026-12-13", jitter=0, repeat_last=True,
+    ) == "2027-01-01"
+
+
+def test_next_due_without_repeat_last_waits_for_the_settle_date():
+    assert compute_next_due(
+        4, (7, 30, 90), "2026-11-01", THRESH, "2026-12-13", jitter=0,
+    ) == "2027-11-01"
+
+
+def test_next_due_repeat_last_without_premiered_is_none():
+    assert compute_next_due(
+        4, (7, 30, 90), "", THRESH, "2026-12-13", jitter=0, repeat_last=True,
+    ) is None
+
+
+def test_next_due_repeat_last_on_the_schedule_uses_the_schedule():
+    assert compute_next_due(
+        1, (7, 30, 90), "2026-11-01", THRESH, "2026-12-13", jitter=0, repeat_last=True,
+    ) == "2026-12-20"
+
+
+# --- Running show re-sample ---
+
+
+def test_running_show_without_retry_date_is_due():
+    assert apply_running_show(SKIP_NOT_DUE, True, None) == FETCH_NOW
+
+
+def test_running_show_with_retry_date_waits():
+    assert apply_running_show(SKIP_NOT_DUE, True, "2027-01-01") == SKIP_NOT_DUE
+
+
+def test_running_show_rule_needs_a_running_show():
+    assert apply_running_show(SKIP_NOT_DUE, False, None) == SKIP_NOT_DUE
+
+
+def test_running_show_other_decisions_unchanged():
+    assert apply_running_show(FINAL, True, None) == FINAL
+    assert apply_running_show(FETCH_NOW, True, None) == FETCH_NOW
 
 
 # --- Fallback recheck (spec section 8) ---
@@ -94,3 +147,27 @@ def test_decide_certification():
     assert decide_certification(1, True, 3, "2026-12-01", today) == SKIP_NOT_DUE
     assert decide_certification(5, True, FALLBACK_RECHECKS, "2026-11-01", today) == FINAL
     assert decide_certification(1, True, 0, None, today) == FETCH_NOW
+
+
+def test_settle_capture_samples_a_field_last_sampled_while_young():
+    # Released 400 days ago, last sampled at day 127: never saw the settled value.
+    assert apply_settle_capture(FINAL, 400, "2026-01-01", "2026-09-29", 365) == FETCH_NOW
+
+
+def test_settle_capture_is_taken_once():
+    # Sampled at day 366, past the stability age: settled.
+    assert apply_settle_capture(FINAL, 400, "2026-08-26", "2026-09-29", 365) == FINAL
+
+
+def test_settle_capture_leaves_content_old_when_first_sampled():
+    assert apply_settle_capture(FINAL, 2000, "2026-09-20", "2026-09-29", 365) == FINAL
+
+
+def test_settle_capture_needs_an_age_and_a_sample_date():
+    assert apply_settle_capture(FINAL, None, "2026-01-01", "2026-09-29", 365) == FINAL
+    assert apply_settle_capture(FINAL, 400, None, "2026-09-29", 365) == FINAL
+    assert apply_settle_capture(FINAL, 400, "not a date", "2026-09-29", 365) == FINAL
+
+
+def test_settle_capture_only_changes_final():
+    assert apply_settle_capture(SKIP_NOT_DUE, 400, "2026-01-01", "2026-09-29", 365) == SKIP_NOT_DUE

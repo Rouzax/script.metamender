@@ -8,6 +8,7 @@ import pytest
 
 from resources.lib.data.libraries import Library, LibraryConfig
 from resources.lib.data.media_types import EPISODE, SEASON, TVSHOW
+from resources.lib.engine.showkeys import ShowContext
 from resources.lib.service import refresh
 from resources.lib.service.refresh import (
     RefreshProgress,
@@ -162,7 +163,7 @@ class FakeScan:
 
     def __call__(self, media_type, tracker, libraries, api_key, settings, **kw):
         self.calls.append((media_type, [i.get("title") for i in kw["items"]],
-                           kw.get("show_id_map"), kw.get("reset")))
+                           "show_id_map" in kw, kw.get("reset")))
         stats = {"updated": 0, "transient": 0, "unreachable": 0,
                  "stopped": False, "aborted": False}
         for index, item in enumerate(kw["items"]):
@@ -175,16 +176,18 @@ class FakeScan:
         return stats
 
 
-class FakeTracker:
+class FakeContexts:
+    """Stands in for load_show_contexts: show 7's context, noting how many
+    passes had run when it was read."""
+
     def __init__(self, scan):
         self.scan = scan
+        self.read_after: list[int] = []
 
-    def get_show_id_map(self):
-        # Built after the show pass, so the episodes see the ids it found.
-        return {"after_passes": len(self.scan.calls)}
-
-    def get_show_tvdb_map(self):
-        return {"tvdb_after_passes": len(self.scan.calls)}
+    def __call__(self, tracker, tvshowids=None):
+        self.read_after.append(len(self.scan.calls))
+        assert list(tvshowids) == [7]
+        return {7: ShowContext("tmdb:4607", "4607", "81")}
 
 
 class Monitor:
@@ -201,7 +204,9 @@ def _run(scope, scan, episodes, monitor=None, progress=None, strings_ok=True,
     progress = progress or RefreshProgress()
     if not isinstance(seasons, MagicMock):
         seasons = MagicMock(return_value=seasons or [])
+    contexts = FakeContexts(scan)
     with patch.object(refresh, "run_scan", scan), \
+            patch.object(refresh, "load_show_contexts", contexts), \
             patch.object(refresh, "get_all_items", return_value=episodes) as listing, \
             patch.object(refresh, "get_seasons_for_scan", seasons), \
             patch.object(refresh, "get_item_by_id", return_value=_SHOW), \
@@ -209,7 +214,8 @@ def _run(scope, scan, episodes, monitor=None, progress=None, strings_ok=True,
                                                      32473: "Season {}, episode {}: {}"}.get(i, "")):
         outcome = run_refresh(scope, progress, _SETTINGS,
                               libraries or LibraryConfig([_SERIES]),
-                              FakeTracker(scan), monitor or Monitor())
+                              MagicMock(), monitor or Monitor())
+    listing.contexts = contexts  # type: ignore[attr-defined]
     return outcome, progress, listing
 
 
@@ -217,7 +223,8 @@ def test_show_refresh_runs_the_show_then_its_episodes():
     scan = FakeScan()
     outcome, progress, listing = _run(Scope(7, None, "Lost"), scan, [_episode(1), _episode(2)])
     assert [c[0] for c in scan.calls] == [TVSHOW, EPISODE]
-    assert scan.calls[1][2] == {"after_passes": 1}  # map built after the show pass
+    # The episode pass reads the show's ids itself (run_scan).
+    assert not any(c[2] for c in scan.calls)
     assert all(c[3] is True for c in scan.calls)
     assert listing.call_args.kwargs == {"tvshowid": 7, "season": None, "art": False}
     # The show's own record is a step of its own, not an episode.
@@ -260,9 +267,8 @@ def test_update_now_on_season_scans_that_season_poster():
     assert [c[0] for c in scan.calls] == [SEASON, EPISODE]
     assert scan.calls[0][1] == ["Season 2"]
     assert scan.calls[0][3] is True
-    assert listing.call_args.args == ({"after_passes": 0},)
-    assert listing.call_args.kwargs == {
-        "tvshowid": 7, "show_tvdb_map": {"tvdb_after_passes": 0}}
+    assert listing.call_args.args == ({7: "4607"},)
+    assert listing.call_args.kwargs == {"tvshowid": 7, "show_tvdb_map": {7: "81"}}
     # Progress counts episodes; the season poster is reported with the show.
     assert (progress.total, progress.done, progress.updated) == (1, 1, 1)
     assert progress.show_updated is True
@@ -271,12 +277,14 @@ def test_update_now_on_season_scans_that_season_poster():
 def test_update_now_on_show_scans_its_season_posters():
     scan = FakeScan()
     listing = MagicMock(return_value=[_season(0), _season(1)])
-    _, progress, _ = _run(Scope(7, None, "Lost"), scan, [_episode(1)], seasons=listing,
-                          libraries=_POSTERS)
+    _, progress, episodes = _run(Scope(7, None, "Lost"), scan, [_episode(1)], seasons=listing,
+                                 libraries=_POSTERS)
     assert [c[0] for c in scan.calls] == [TVSHOW, SEASON, EPISODE]
     assert scan.calls[1][1] == ["Season 0", "Season 1"]
-    # The season pass uses the ids the show pass found.
-    assert listing.call_args.args == ({"after_passes": 1},)
+    # The seasons are listed with the show's context, read after the show
+    # pass recorded its ids.
+    assert episodes.contexts.read_after == [1]
+    assert listing.call_args.args == ({7: "4607"},)
     assert (progress.total, progress.done) == (1, 1)
 
 
@@ -316,7 +324,7 @@ def test_stop_ends_the_refresh_between_items():
         kw["progress"] = wrapped
         return original(*a, **kw)
 
-    stopping.calls = scan.calls  # type: ignore[attr-defined]  # FakeTracker reads it
+    stopping.calls = scan.calls  # type: ignore[attr-defined]  # FakeContexts reads it
     outcome, progress, _ = _run(Scope(7, None, "Lost"), stopping,
                                 [_episode(1), _episode(2), _episode(3)], progress=progress)
     assert outcome.stopped is True
@@ -657,7 +665,7 @@ def test_preparation_shows_the_real_count_and_honours_stop():
             patch.object(refresh, "lang", lambda i: {32486: "Preparing IMDb ratings"}.get(i, "")):
         settings = dict(_SETTINGS)
         outcome = run_refresh(Scope(7, None, "Lost"), progress, settings, LibraryConfig([_SERIES]),
-                              FakeTracker(scan), Monitor(), prepare=prepare)
+                              MagicMock(), Monitor(), prepare=prepare)
     assert seen == {"total": 2, "current": "Preparing IMDb ratings"}
     assert settings["imdb_ready"] is True
     assert outcome.stopped is True and scan.calls == []

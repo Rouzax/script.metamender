@@ -635,3 +635,82 @@ def test_get_all_items_ids_only_episodes_carry_their_numbers(kodi_stubs):
     get_all_items(EPISODE, ids_only=True)
     payload = json.loads(kodi_stubs["xbmc"].executeJSONRPC.call_args[0][0])
     assert payload["params"]["properties"] == ["file", "season", "episode"]
+
+
+def _rpc_answers(kodi_stubs, response):
+    mock = MagicMock(return_value=json.dumps(response))
+    kodi_stubs["xbmc"].executeJSONRPC = mock
+    return mock
+
+
+def test_newest_episode_dates_takes_latest_full_date(kodi_stubs):
+    from resources.lib.data.kodi import newest_episode_dates
+    _rpc_answers(kodi_stubs, {"result": {"episodes": [
+        {"tvshowid": 1, "firstaired": "2024-03-01"},
+        {"tvshowid": 1, "firstaired": "2025-01-10"},
+        {"tvshowid": 1, "firstaired": "2025"},
+        {"tvshowid": 2, "firstaired": ""},
+    ]}})
+    assert newest_episode_dates() == {1: "2025-01-10"}
+
+
+def test_newest_episode_dates_asks_only_two_properties(kodi_stubs):
+    from resources.lib.data.kodi import newest_episode_dates
+    mock = _rpc_answers(kodi_stubs, {"result": {"episodes": []}})
+    newest_episode_dates()
+    sent = json.loads(mock.call_args[0][0])
+    assert sent["method"] == "VideoLibrary.GetEpisodes"
+    assert sent["params"]["properties"] == ["tvshowid", "firstaired"]
+    assert "tvshowid" not in sent["params"]
+    newest_episode_dates(tvshowid=7)
+    sent = json.loads(mock.call_args[0][0])
+    assert sent["params"]["tvshowid"] == 7
+
+
+def test_newest_episode_dates_failed_query_raises(kodi_stubs):
+    from resources.lib.data.kodi import newest_episode_dates
+    from resources.lib.utils import KodiQueryError
+    _rpc_answers(kodi_stubs, {"error": {"code": -32603, "message": "boom"}})
+    with pytest.raises(KodiQueryError):
+        newest_episode_dates()
+
+
+def test_get_show_ids_maps_by_tvshowid(kodi_stubs):
+    from resources.lib.data.kodi import get_show_ids
+    mock = _rpc_answers(kodi_stubs, {"result": {"tvshows": [
+        {"tvshowid": 3, "uniqueid": {"tvdb": "81189"}, "title": "A",
+         "premiered": "2008-01-20"},
+        {"tvshowid": 4, "uniqueid": {}, "title": "B", "premiered": ""},
+    ]}})
+    assert get_show_ids() == {
+        3: {"uniqueid": {"tvdb": "81189"}, "title": "A", "premiered": "2008-01-20"},
+        4: {"uniqueid": {}, "title": "B", "premiered": ""},
+    }
+    sent = json.loads(mock.call_args[0][0])
+    assert sent["method"] == "VideoLibrary.GetTVShows"
+    assert sent["params"]["properties"] == ["uniqueid", "title", "premiered"]
+
+
+def test_get_show_ids_single_show_uses_details(kodi_stubs):
+    from resources.lib.data.kodi import get_show_ids
+    mock = _rpc_answers(kodi_stubs, {"result": {"tvshowdetails": {
+        "tvshowid": 3, "uniqueid": {"tmdb": "1"}, "title": "A", "premiered": "2008-01-20"}}})
+    assert get_show_ids(3) == {
+        3: {"uniqueid": {"tmdb": "1"}, "title": "A", "premiered": "2008-01-20"}}
+    sent = json.loads(mock.call_args[0][0])
+    assert sent["method"] == "VideoLibrary.GetTVShowDetails"
+    assert sent["params"]["tvshowid"] == 3
+
+
+def test_get_show_ids_single_show_gone_is_empty(kodi_stubs):
+    from resources.lib.data.kodi import get_show_ids
+    _rpc_answers(kodi_stubs, {"error": {"code": -32602, "message": "Invalid params"}})
+    assert get_show_ids(3) == {}
+
+
+def test_get_show_ids_failed_query_raises(kodi_stubs):
+    from resources.lib.data.kodi import get_show_ids
+    from resources.lib.utils import KodiQueryError
+    _rpc_answers(kodi_stubs, {"error": {"code": -32603, "message": "boom"}})
+    with pytest.raises(KodiQueryError):
+        get_show_ids()

@@ -244,10 +244,6 @@ def update_now(dbtype: str, dbid: str) -> None:
 
         tracker = TrackerDB(_get_db_path())
 
-        show_id_map: dict[int, str] | None = None
-        if media_type.name == "episode":
-            show_id_map = tracker.get_show_id_map()
-
         monitor = xbmc.Monitor()
         settings["imdb_ready"] = _prepare_imdb_ratings([lib], monitor)
         stats = run_scan(
@@ -260,7 +256,6 @@ def update_now(dbtype: str, dbid: str) -> None:
             items=[item],
             reset=True,
             breaker=CircuitBreaker(),
-            show_id_map=show_id_map,
         )
 
         _report(tracker, media_type, item.get("title", "") or str(item_id), stats,

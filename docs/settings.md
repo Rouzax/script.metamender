@@ -49,13 +49,16 @@ bottom left of the settings screen) to **Advanced**; they are marked
 **Staleness threshold (days)**
 :   From what age a movie or episode counts as settled. Content older than
     this is checked once; newer content is checked again on the refresh
-    schedule, and one last time when it reaches this age. Default: 365.
+    schedule, and one last time when it reaches this age. A TV show's age
+    counts from its newest episode in your library. Default: 365.
     See [how often a field is checked](scans.md#how-often-a-field-is-checked).
 
 **Refresh schedule (days)** *(Advanced)*
 :   The gaps between the checks of new content, separated by commas. The
     default `7,30,90` checks again about a week after the first check, then
-    about a month after that, then about three months after that.
+    about a month after that, then about three months after that. A TV
+    show still airing is then checked again at the last step's interval
+    until its newest episode reaches the staleness threshold.
 
 ### Sources
 

@@ -1,6 +1,87 @@
 MetaMender Changelog
 ====================
 
+v1.5.0 (unreleased)
+-------------------
+Improvements:
+  - A TV show's own fields count their content age from the newest
+    episode in the Kodi library (age_date, from VideoLibrary.GetEpisodes
+    asked once per TVSHOW pass, or once per show on a targeted scan and
+    in the Details window), falling back to the show's first air date
+    when no episode has a full ISO air date or the query fails (logged
+    at WARNING; the pass goes on). A new season after a long break makes
+    the show young again. Seasons, episodes, sets and the certification
+    are unchanged.
+  - A show still airing keeps being sampled: once a TVSHOW field's
+    refetch schedule is used up while the show is young, its next sample
+    is the earlier of today plus the schedule's last step (90 days by
+    default, with the usual random spread of up to a quarter of the
+    step) and the settle date (newest episode plus
+    stale_threshold_days); compute_next_due takes repeat_last for this.
+    A young show whose field has no next_retry (an undated show sampled
+    past its schedule) is due again once it has an age_date
+    (maturity.apply_running_show, composed after decide_field and
+    apply_fallback_recheck). Upgrade effect: a running show whose fields
+    were FINAL becomes young again and is sampled at the first scan
+    after the upgrade, again after about a month (a show first seen when
+    already old has fetch_count 1), then about every 3 months while it
+    airs. Ended shows are unchanged.
+  - Episodes of two shows with one title (a series and its remake) are
+    tracked apart instead of sharing tracker rows or falling back to
+    "<identity>|<file>" duplicate rows, which cost extra Kodi lookups on
+    every scan.
+  - Season and episode fetches use the show ids the episode key is built
+    from: Kodi's ids first, the tracker's recorded ids filling a missing
+    id type only from the tvshow row that is this show. Where Kodi's show
+    id changed since the last show pass, Kodi's is now used.
+  - Keep this value and Let MetaMender update this again in the Details
+    window write nothing when a scan moved the item's row while the
+    window was open; a notification says "Nothing was saved: the item
+    changed since this window opened." (string 32821) and the window
+    reloads under the new key.
+
+Bug Fixes:
+  - A field last sampled while its content was young is sampled once
+    more after the content reaches the stability age
+    (stale_threshold_days, 365 by default), as the Settings and Scans
+    pages say: decide_field settled such a field at that age without
+    the settle-capture its next_retry was set to. The new
+    maturity.apply_settle_capture, composed after decide_field, makes
+    it due when the age at its last sample (fetched_at) was below the
+    threshold; the Details window shows it as due. Upgrade effect: every
+    field that settled this way is sampled once at the first scans after
+    the upgrade, one lookup per item; content first sampled when already
+    old is unchanged.
+
+Internal:
+  - Episode identity is "<show key>/SxxEyy", where the show key is the
+    first present of tmdb:<id>, tvdb:<id>, imdb:<id>, tvmaze:<id>, else
+    "<show title> (<year>)", else the show title (engine/showkeys.py,
+    one per-show context built from Kodi's show listing and the
+    tracker's get_show_ids_by_kodi_id). Kodi's untyped "unknown"
+    uniqueid counts as TheTVDB only when the tracker recorded it as the
+    show's verified tvdb_id. An episode without a show key is skipped.
+  - Old rows are renamed lazily when the same episode is next seen
+    (TrackerDB.adopt_episode_key: a row of this file, or a row without a
+    file under this Kodi id, ending in the same SxxEyy), moving
+    field_keep, art_seen and art_checks in one savepoint; fetch_count,
+    next_retry and field_status values are unchanged. A
+    "<old key>|<file>" row keeps its "|<file>" suffix, except on a full
+    scan when no other listed entry computes the same plain key; a
+    replaced file follows its old plain row as a re-add.
+    Excluded libraries are renamed too. The Details window, Update now
+    and Choose image read the row the next scan would move, without
+    moving it.
+  - Two indexes on items, (media_type, source_path) and
+    (media_type, kodi_id), added in place with CREATE INDEX IF NOT
+    EXISTS; no schema version bump.
+  - TrackerDB.rename_show_episodes, the Details result
+    EPISODES_NOT_MOVED and its string 32605 are removed: restoring or
+    writing a show title no longer re-keys episode rows. The daemon,
+    Update now, the manual scan and Refresh no longer build a show map;
+    get_show_id_map and get_show_tvdb_map are replaced by
+    get_show_ids_by_kodi_id.
+
 v1.4.0 (2026-12-13)
 -------------------
 New Features:

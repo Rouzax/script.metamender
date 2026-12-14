@@ -176,6 +176,17 @@ def test_settled_follows_the_maturity_model():
     assert young["director"].hint == "next scan"
 
 
+def test_field_sampled_while_young_is_due_after_the_stability_age():
+    """The scan's settle-capture: last sampled when the episode was 100 days
+    old, now past a year, so it is checked once more."""
+    young = _fs("nothing", count=4, next_retry="2026-08-01", fetched="2025-11-09")
+    rows = _by_key(_rows(item={"firstaired": "2025-08-01"}, fs_map={"director": young}))
+    assert rows["director"].hint == "next scan"
+    settled = dict(young, fetch_count=5, fetched_at="2026-08-02")
+    rows = _by_key(_rows(item={"firstaired": "2025-08-01"}, fs_map={"director": settled}))
+    assert rows["director"].hint == "settled"
+
+
 def test_locked_field_offers_unlock_and_restorable_offers_restore():
     rows = _by_key(_rows(
         fs_map={"title": _fs("locked", count=0, fetched=None)},
@@ -827,3 +838,43 @@ def test_runtime_from_file_reason_without_a_file_length():
 def test_runtime_without_a_file_length_is_an_ordinary_row():
     runtime = _by_key(_rows(item={"file_runtime": None}))["runtime"]
     assert runtime.group == "updated" and runtime.hint == "TMDB"
+
+
+def _show_plot(age_date=None, next_retry=None, count=4, premiered="2010-01-01"):
+    item = {"title": "Show", "premiered": premiered, "plot": PLOT}
+    if age_date is not None:
+        item["age_date"] = age_date
+    fs_map = {"plot": _fs("unchanged", source="tmdb", count=count, next_retry=next_retry)}
+    return _by_key(build_rows(TVSHOW, item, {"kodi_id": 5}, fs_map, {}, TODAY,
+                              fields=["plot"]))["plot"]
+
+
+def test_running_show_field_without_a_next_date_is_due_as_the_scan_makes_it():
+    """An old show with a recent episode is young: a field left without a
+    next sample date is due at the next scan (maturity.apply_running_show)."""
+    plot = _show_plot(age_date="2026-11-01")
+    assert plot.hint != "settled"
+    assert dict(plot.lines)["Next check"] == "at the next scan"
+
+
+def test_running_show_field_with_a_next_date_waits_for_it():
+    plot = _show_plot(age_date="2026-11-01", next_retry="2026-12-01")
+    assert plot.hint != "settled"
+    assert dict(plot.lines)["Next check"] == "1 Dec 2026"
+
+
+def test_show_without_an_age_date_ages_from_its_first_air_date():
+    plot = _show_plot()
+    assert plot.hint == "settled"
+    assert dict(plot.lines)["Next check"] == "settled, not checked again"
+
+
+def test_running_show_rule_is_for_shows_only():
+    """A movie young by its own date with no next sample date is not made
+    due: only a show keeps being sampled while it airs."""
+    item = {"title": "Heat", "premiered": "2026-11-01", "plot": PLOT,
+            "age_date": "2026-11-01"}
+    fs_map = {"plot": _fs("unchanged", source="tmdb", count=4, next_retry=None)}
+    plot = _by_key(build_rows(MOVIE, item, {"kodi_id": 7}, fs_map, {}, TODAY,
+                              fields=["plot"]))["plot"]
+    assert dict(plot.lines)["Next check"] != "at the next scan"

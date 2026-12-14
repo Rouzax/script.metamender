@@ -58,14 +58,25 @@ def test_tvshow_falls_back_to_title_year_from_premiered():
     assert compute_identity(item, TVSHOW) == "Bassie & Adriaan (1977)"
 
 
-def test_episode_uses_composite_key():
-    item = {"showtitle": "Bluey", "season": 1, "episode": 5, "title": "Episode 5"}
-    assert compute_identity(item, EPISODE) == "Bluey S01E05"
+def test_episode_uses_show_key():
+    item = {"show_key": "tmdb:1", "season": 1, "episode": 2}
+    assert compute_identity(item, EPISODE) == "tmdb:1/S01E02"
+
+
+def test_episode_without_show_key_has_no_identity():
+    item = {"showtitle": "Avatar", "season": 1, "episode": 2}
+    assert compute_identity(item, EPISODE) == ""
+
+
+def test_episodes_of_same_titled_shows_differ():
+    a = {"show_key": "tmdb:246", "showtitle": "Avatar", "season": 1, "episode": 1}
+    b = {"show_key": "tvdb:99", "showtitle": "Avatar", "season": 1, "episode": 1}
+    assert compute_identity(a, EPISODE) != compute_identity(b, EPISODE)
 
 
 def test_episode_pads_numbers():
-    item = {"showtitle": "Show", "season": 12, "episode": 3}
-    assert compute_identity(item, EPISODE) == "Show S12E03"
+    item = {"show_key": "imdb:tt1", "season": 12, "episode": 3}
+    assert compute_identity(item, EPISODE) == "imdb:tt1/S12E03"
 
 
 def test_season_identity():

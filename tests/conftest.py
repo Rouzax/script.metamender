@@ -64,6 +64,12 @@ def _make_xbmcgui_stub() -> MagicMock:
     dialog_mock = MagicMock()
     dialog_mock.notification = MagicMock()
     stub.Dialog = MagicMock(return_value=dialog_mock)
+    # Names tests monkeypatch are set here, not created on first access:
+    # pytest 9.2 undoes a monkeypatch of a name the stub did not hold by
+    # deleting it, and a mock answers a deleted name with AttributeError for
+    # every later test.
+    stub.Window = MagicMock()
+    stub.DialogProgressBG = MagicMock()
     return stub
 
 
@@ -195,3 +201,60 @@ def one_library(fields: set[str] | frozenset[str], **overrides: Any) -> LibraryC
     }
     values.update(overrides)
     return LibraryConfig([Library(**values)])
+
+
+class KodiShows:
+    """Stands in for kodi.get_show_ids (and an empty kodi.newest_episode_dates)
+    in scan tests: the shows Kodi lists, by tvshowid. Season and episode
+    passes read their shows' contexts from it (engine/showkeys.py)."""
+
+    def __init__(self) -> None:
+        self.shows: dict[int, dict[str, Any]] = {}
+        self.calls: list[int | None] = []
+
+    def set(self, ids: Any, title: str = "Test Show", premiered: str = "") -> None:
+        """List these shows. A value is the show's TMDB id ("" or None for
+        none) or its whole uniqueid map."""
+        self.shows = {
+            int(tvshowid): {
+                "uniqueid": dict(value) if isinstance(value, dict)
+                else ({"tmdb": str(value)} if value else {}),
+                "title": title,
+                "premiered": premiered,
+            }
+            for tvshowid, value in ids.items()
+        }
+
+    def __call__(self, tvshowid: int | None = None) -> dict[int, dict[str, Any]]:
+        self.calls.append(tvshowid)
+        if tvshowid is None:
+            return {k: dict(v) for k, v in self.shows.items()}
+        return {tvshowid: dict(self.shows[tvshowid])} if tvshowid in self.shows else {}
+
+
+# The listing the kodi_shows fixture installs; module level so a test can
+# set it without taking the fixture.
+KODI_SHOWS = KodiShows()
+
+
+def set_kodi_shows(ids: Any, title: str = "Test Show", premiered: str = "") -> None:
+    """The shows the kodi_shows fixture lists (KodiShows.set)."""
+    KODI_SHOWS.set(ids, title, premiered)
+
+
+@pytest.fixture
+def kodi_shows(monkeypatch: pytest.MonkeyPatch) -> KodiShows:
+    """Kodi lists show 10 ("Test Show", no ids) unless the test sets other
+    shows (set_kodi_shows), and no episode dates.
+
+    The fakes go on monkeypatch's undo stack, not a ``patch`` context: a test
+    that monkeypatches the same names on top is then undone first. With two
+    separate undo mechanisms the outer one restores the fake, which then
+    answers every later test on the worker."""
+    from resources.lib.data import kodi
+
+    KODI_SHOWS.set({10: ""})
+    KODI_SHOWS.calls = []
+    monkeypatch.setattr(kodi, "get_show_ids", MagicMock(side_effect=KODI_SHOWS))
+    monkeypatch.setattr(kodi, "newest_episode_dates", MagicMock(return_value={}))
+    return KODI_SHOWS

@@ -42,7 +42,6 @@ def patched(monkeypatch: pytest.MonkeyPatch) -> Dict[str, MagicMock]:
 
     monkeypatch.setattr(manual, "TrackerDB", tracker_cls)
     monkeypatch.setattr(manual, "run_scan", run_scan)
-    tracker.get_show_id_map = MagicMock(return_value={})
     sync = MagicMock(return_value=_LIBRARIES)
     monkeypatch.setattr(manual, "_sync_libraries", sync)
     monkeypatch.setattr(manual, "_prepare_imdb_ratings", MagicMock(return_value=False))
@@ -230,6 +229,8 @@ def test_manual_scans_seasons_between_shows_and_episodes(monkeypatch, patched):
     calls = patched["run_scan"].call_args_list
     # Seasons after the shows, whose ids they use, and before the episodes.
     assert [c.kwargs["media_type"] for c in calls] == [MOVIE, TVSHOW, SEASON, EPISODE]
+    # The season and episode passes read the show ids themselves.
+    assert all("show_id_map" not in c.kwargs for c in calls)
     # One cache per cycle: a show's answers serve its season posters.
     assert len({id(c.kwargs["fanart_cache"]) for c in calls}) == 1
     assert len({id(c.kwargs["show_cache"]) for c in calls}) == 1
@@ -299,7 +300,6 @@ def test_manual_scan_ends_after_a_stop_and_leaves_the_cycle_open(
     manual.run()
 
     assert [c.kwargs["media_type"] for c in patched["run_scan"].call_args_list] == [MOVIE]
-    patched["tracker"].get_show_id_map.assert_not_called()
     patched["tracker"].mark_cycle_complete.assert_not_called()
 
 

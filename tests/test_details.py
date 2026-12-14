@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -14,6 +15,8 @@ from resources.lib.data.tracker import REASON_LOCKED, TrackerDB
 from resources.lib.engine.protect import fingerprint
 from resources.lib.service import details
 from resources.lib.service.actions import update_now as _REAL_UPDATE_NOW
+from resources.lib.ui.details_model import long_date
+from tests.conftest import set_kodi_shows
 
 IDENT = "Heat (1995)"
 
@@ -221,21 +224,31 @@ def test_failed_write_keeps_an_earlier_lock(db):
     assert db.get_keep("movie", IDENT)["plot"]["locked"] is True
 
 
-def test_restore_show_title_moves_its_episode_rows(tmp_path):
+def _episode_rows(tracker):
+    return [tuple(r) for r in tracker._conn.execute(
+        "SELECT identity, kodi_id FROM items WHERE media_type = 'episode' ORDER BY identity")]
+
+
+def test_restore_show_title_leaves_the_episode_rows_alone(tmp_path):
+    """Episodes are keyed on their show's ids: a restored show title moves
+    no episode row, and the restore is the plain one."""
     tracker = TrackerDB(str(tmp_path / "backfill.db"))
     tracker.upsert_item("tvshow", "tmdb:1", "Kwak")
     tracker.keep_original("tvshow", "tmdb:1", "title", "Alfred J. Kwak")
     tracker.set_written_fp("tvshow", "tmdb:1", "title", fingerprint("Alfred Jodocus Kwak"))
-    tracker.upsert_item("episode", "Alfred Jodocus Kwak S01E01", kodi_id=3)
-    tracker.set_locked("episode", "Alfred Jodocus Kwak S01E01", "plot", True)
+    for identity in ("tmdb:1/S01E01", "Alfred Jodocus Kwak S01E02"):
+        tracker.upsert_item("episode", identity, kodi_id=3)
+        tracker.set_locked("episode", identity, "plot", True)
     tracker.commit()
+    before = _episode_rows(tracker)
     with patch.object(details.kodi, "get_item_by_id",
                       return_value={"title": "Alfred Jodocus Kwak"}), \
-            patch.object(details.kodi, "update_item", return_value=True):
-        assert details.restore_field(tracker, TVSHOW, 5, "tmdb:1", "title") == "restored"
-    assert tracker.get_item("episode", "Alfred Jodocus Kwak S01E01") is None
-    assert tracker.get_item("episode", "Alfred J. Kwak S01E01") is not None
-    assert tracker.get_keep("episode", "Alfred J. Kwak S01E01")["plot"]["locked"] is True
+            patch.object(details.kodi, "update_item", return_value=True) as upd:
+        assert details.restore_field(tracker, TVSHOW, 5, "tmdb:1", "title") == details.RESTORED
+    assert upd.call_args.kwargs == {"title": "Alfred J. Kwak"}
+    assert _episode_rows(tracker) == before
+    assert tracker.get_keep("episode", "Alfred Jodocus Kwak S01E02")["plot"]["locked"] is True
+    assert tracker.get_keep("tvshow", "tmdb:1")["title"]["locked"] is True
     tracker.close()
 
 
@@ -297,9 +310,9 @@ MOVIE_ITEM = {
     "uniqueid": {"tmdb": "949"}, "plot": "new plot", "genre": ["Crime"],
 }
 EPISODE_ITEM = {
-    "episodeid": 12, "title": "Amsterdam Centraal", "showtitle": "Het gouden uur",
-    "season": 1, "episode": 1, "file": "/series/Het gouden uur/s01e01.mkv",
-    "plot": "Agenten", "uniqueid": {},
+    "episodeid": 12, "tvshowid": 5, "title": "Amsterdam Centraal",
+    "showtitle": "Het gouden uur", "season": 1, "episode": 1,
+    "file": "/series/Het gouden uur/s01e01.mkv", "plot": "Agenten", "uniqueid": {},
 }
 SHOW_ITEM = {
     "tvshowid": 5, "title": "Het gouden uur", "file": "/series/Het gouden uur/",
@@ -308,10 +321,12 @@ SHOW_ITEM = {
 
 
 @pytest.fixture
-def opened(tmp_path, monkeypatch):
-    """open_details with a real tracker, fake Kodi, settings and window."""
+def opened(tmp_path, monkeypatch, kodi_shows):
+    """open_details with a real tracker, fake Kodi, settings and window. Kodi
+    lists show 5 with SHOW_ITEM's ids (kodi_shows)."""
     db_path = str(tmp_path / "backfill.db")
     items = {7: MOVIE_ITEM, 12: EPISODE_ITEM, 5: SHOW_ITEM}
+    set_kodi_shows({5: "250000"}, "Het gouden uur")
     shown = []
     notes = []
     calls = {"update_now": [], "acquire": 0, "release": 0}
@@ -370,7 +385,7 @@ def opened(tmp_path, monkeypatch):
     monkeypatch.setattr(details_window, "show_details_window",
                         lambda session, view: shown.append((session, view)))
     return {"db_path": db_path, "shown": shown, "notes": notes, "calls": calls,
-            "settings": opened_settings}
+            "settings": opened_settings, "shows": kodi_shows}
 
 
 def _keys(view):
@@ -418,6 +433,8 @@ def test_open_details_episode_heading_and_folder_language(opened):
     assert view.sub.startswith("Dutch folder")
     # Episodes have no certification; an episode title is managed as "title".
     assert set(_keys(view)) == {"ids", "plot", "title", "runtime", "firstaired"}
+    # The key the scan uses: the show's best id, not its title.
+    assert session.identity == "tmdb:250000/S01E01"
     session.update_now()
     assert opened["calls"]["update_now"] == [("episode", "12")]
 
@@ -714,26 +731,6 @@ def test_reload_of_a_removed_item_says_not_found(opened, monkeypatch):
     assert opened["notes"] == ["Item not found"]
 
 
-def test_restore_show_title_tells_when_the_episodes_could_not_follow(tmp_path):
-    tracker = TrackerDB(str(tmp_path / "backfill.db"))
-    tracker.upsert_item("tvshow", "tmdb:1", "Kwak")
-    tracker.keep_original("tvshow", "tmdb:1", "title", "Alfred J. Kwak")
-    tracker.set_written_fp("tvshow", "tmdb:1", "title", fingerprint("Alfred Jodocus Kwak"))
-    tracker.commit()
-    with patch.object(details.kodi, "get_item_by_id",
-                      return_value={"title": "Alfred Jodocus Kwak"}), \
-            patch.object(details.kodi, "update_item", return_value=True), \
-            patch.object(tracker, "rename_show_episodes", return_value=None), \
-            patch.object(details, "log") as log:
-        result = details.restore_field(tracker, TVSHOW, 5, "tmdb:1", "title")
-    assert result == details.EPISODES_NOT_MOVED
-    events = [c.kwargs.get("event") for c in log.warning.call_args_list]
-    assert "details.rekey_failed" in events
-    # The restore itself stands: Kodi holds the original under a lock.
-    assert tracker.get_keep("tvshow", "tmdb:1")["title"]["locked"] is True
-    tracker.close()
-
-
 def _locked_genre(opened):
     tracker = TrackerDB(opened["db_path"])
     tracker.upsert_item("movie", "tmdb:949", "Heat", kodi_id=7)
@@ -743,14 +740,6 @@ def _locked_genre(opened):
     details.open_details("movie", "7")
     session, view = opened["shown"][0]
     return session, next(r for r in view.rows if r.key == "genre")
-
-
-def test_session_restore_episode_rekey_failure_tells_the_user(opened, monkeypatch):
-    session, row = _restorable(opened)
-    monkeypatch.setattr(details, "restore_field",
-                        lambda *a, **k: details.EPISODES_NOT_MOVED)
-    session.run_action(row, row.actions[0])
-    assert opened["notes"] == [_PO_STRINGS[32605]]
 
 
 def test_session_restore_of_a_gone_local_file_says_so(opened, monkeypatch):
@@ -864,33 +853,6 @@ def test_refilled_placeholder_is_not_restorable(db):
     assert details.can_restore("title", "Episode 5", {}, keep) is False
 
 
-def test_restore_rekey_failure_survives_a_failing_commit(tmp_path):
-    tracker = TrackerDB(str(tmp_path / "backfill.db"))
-    tracker.upsert_item("tvshow", "tmdb:1", "Kwak")
-    tracker.keep_original("tvshow", "tmdb:1", "title", "Alfred J. Kwak")
-    tracker.set_written_fp("tvshow", "tmdb:1", "title", fingerprint("Alfred Jodocus Kwak"))
-    tracker.commit()
-    with patch.object(details.kodi, "get_item_by_id",
-                      return_value={"title": "Alfred Jodocus Kwak"}), \
-            patch.object(details.kodi, "update_item", return_value=True), \
-            patch.object(tracker, "rename_show_episodes", return_value=None):
-        real_commit = tracker.commit
-        calls = []
-
-        def commit():
-            calls.append(1)
-            if len(calls) > 1:  # the lock's own commit succeeds
-                raise sqlite3.OperationalError("database is locked")
-            real_commit()
-
-        with patch.object(tracker, "commit", side_effect=commit), \
-                patch.object(tracker, "rollback",
-                             side_effect=sqlite3.OperationalError("disk I/O error")):
-            result = details.restore_field(tracker, TVSHOW, 5, "tmdb:1", "title")
-    assert result == details.EPISODES_NOT_MOVED
-    tracker.close()
-
-
 def test_unknown_cert_country_logs_no_error_on_open(opened):
     from resources.lib.data import presets
 
@@ -998,6 +960,7 @@ def _open_season(opened, monkeypatch, *, show_tmdb="250000", show_tvdb=None):
                         kodi_id=5, tmdb_id=show_tmdb, tvdb_id=show_tvdb)
     tracker.commit()
     tracker.close()
+    set_kodi_shows({5: show_tmdb or ""}, "Het gouden uur")
     real = details.kodi.get_item_by_id
     monkeypatch.setattr(details.kodi, "get_item_by_id",
                         lambda mt, i: dict(SEASON_ITEM) if mt is SEASON else real(mt, i))
@@ -1215,3 +1178,336 @@ def test_restore_set_name_writes_title(tmp_path, monkeypatch):
     write = sent[-1]
     assert write["method"] == "VideoLibrary.SetMovieSetDetails"
     assert write["params"] == {"setid": 40, "title": "Heat Collectie"}
+
+
+# ---------------------------------------------------------------------------
+# Episode keys and show ages as the scan uses them
+# ---------------------------------------------------------------------------
+
+SHOW_EPISODE = {
+    "episodeid": 12, "tvshowid": 5, "title": "Pilot", "showtitle": "Show",
+    "season": 1, "episode": 2, "file": "/series/Show/s01e02.mkv", "plot": "Plot",
+    "uniqueid": {},
+}
+
+
+def _all_rows(db_path):
+    """Every row of the tables a window action writes, to prove none did."""
+    tracker = TrackerDB(db_path)
+    try:
+        return {table: [tuple(r) for r in tracker._conn.execute(
+            "SELECT * FROM {} ORDER BY 1, 2, 3".format(table))]
+            for table in ("items", "field_keep", "field_status")}
+    finally:
+        tracker.close()
+
+
+def _show_episode(opened, monkeypatch, row=None, locked=()):
+    """Kodi lists show 5 ("Show", TMDB 1) and its episode 12, S01E02; with
+    ``row``, the tracker holds the episode under that key with ``locked``
+    fields locked."""
+    set_kodi_shows({5: "1"}, "Show")
+    real = details.kodi.get_item_by_id
+    monkeypatch.setattr(details.kodi, "get_item_by_id",
+                        lambda mt, i: dict(SHOW_EPISODE) if i == 12 else real(mt, i))
+    if row is None:
+        return
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("episode", row, "Show S01E02", kodi_id=12,
+                        source_path=SHOW_EPISODE["file"])
+    for field in locked:
+        tracker.set_locked("episode", row, field, True)
+    tracker.commit()
+    tracker.close()
+
+
+def test_episode_with_an_old_format_row_is_read_under_its_old_key(opened, monkeypatch):
+    _show_episode(opened, monkeypatch, "Show S01E02", locked=("plot",))
+    before = _all_rows(opened["db_path"])
+
+    details.open_details("episode", "12")
+
+    session, view = opened["shown"][0]
+    assert session.identity == "Show S01E02"
+    assert session.tracked is True
+    plot = next(r for r in view.rows if r.key == "plot")
+    assert plot.locked and plot.actions == ("unlock",)
+    assert _all_rows(opened["db_path"]) == before
+
+
+def test_episode_whose_show_kodi_does_not_list_has_no_key(opened, monkeypatch):
+    _show_episode(opened, monkeypatch)
+    set_kodi_shows({})
+
+    details.open_details("episode", "12")
+
+    session, view = opened["shown"][0]
+    assert session.identity == ""
+    assert _keys(view) == ["ids"]
+
+
+def test_episode_whose_show_cannot_be_read_fails_to_load(opened, monkeypatch):
+    _show_episode(opened, monkeypatch, "Show S01E02", locked=("plot",))
+    before = _all_rows(opened["db_path"])
+    monkeypatch.setattr(details.kodi, "get_show_ids", MagicMock(
+        side_effect=details.KodiQueryError("no answer")))
+    session = details.DetailsSession("episode", details.EPISODE, 12)
+
+    assert session.reload() is None
+
+    assert opened["notes"] == [_LANG[32592]]
+    assert _all_rows(opened["db_path"]) == before
+
+
+def test_copy_in_a_second_library_reads_its_own_key_not_the_other_copys_row(
+        opened, monkeypatch):
+    """One show in two libraries (Money Heist, La casa de papel): copy A
+    holds the plain row. Details on copy B asks for A's show on demand,
+    finds it computes the same key for another file, and reads B's own
+    ``|<file>`` key; A's row keeps its Kodi id and lock."""
+    copy_a = dict(SHOW_EPISODE, episodeid=20, tvshowid=1, showtitle="Money Heist",
+                  season=1, episode=5, file="/series/EN/s01e05.mkv")
+    copy_b = dict(copy_a, episodeid=21, tvshowid=2, showtitle="La casa de papel",
+                  file="/series/ES/s01e05.mkv")
+    opened["shows"].shows = {
+        1: {"uniqueid": {"tmdb": "71446"}, "title": "Money Heist", "premiered": ""},
+        2: {"uniqueid": {"tmdb": "71446"}, "title": "La casa de papel", "premiered": ""},
+    }
+    entries = {20: copy_a, 21: copy_b}
+    monkeypatch.setattr(details.kodi, "get_item_by_id",
+                        lambda mt, i: dict(entries[i]) if i in entries else None)
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("episode", "tmdb:71446/S01E05", kodi_id=20, source_path=copy_a["file"])
+    tracker.set_locked("episode", "tmdb:71446/S01E05", "plot", True)
+    tracker.commit()
+    tracker.close()
+    before = _all_rows(opened["db_path"])
+
+    details.open_details("episode", "21")
+
+    session, _view = opened["shown"][0]
+    assert session.identity == "tmdb:71446/S01E05|/series/ES/s01e05.mkv"
+    assert session.tracked is False
+    assert opened["shows"].calls == [2, 1]
+    assert _all_rows(opened["db_path"]) == before
+    tracker = TrackerDB(opened["db_path"])
+    assert tracker.get_item("episode", "tmdb:71446/S01E05")["kodi_id"] == 20
+    assert tracker.get_keep("episode", "tmdb:71446/S01E05")["plot"]["locked"] is True
+    tracker.close()
+
+
+def _press(session, view, field):
+    row = next(r for r in view.rows if r.key == field)
+    session.run_action(row, row.actions[0])
+
+
+def test_keep_after_a_scan_moved_the_row_writes_nothing_and_reloads(opened, monkeypatch):
+    _show_episode(opened, monkeypatch, "Show S01E02")
+    details.open_details("episode", "12")
+    session, view = opened["shown"][0]
+    assert session.identity == "Show S01E02"
+    tracker = TrackerDB(opened["db_path"])
+    assert tracker.adopt_episode_key(
+        "tmdb:1/S01E02", 12, SHOW_EPISODE["file"]) == "Show S01E02"
+    tracker.close()
+    before = _all_rows(opened["db_path"])
+
+    with patch.object(details, "log") as log:
+        _press(session, view, "plot")
+
+    assert opened["notes"] == [_PO_STRINGS[32821]]
+    assert _all_rows(opened["db_path"]) == before
+    assert "details.identity_changed" in [c.kwargs.get("event") for c in log.info.call_args_list]
+    view = session.reload()
+    assert session.identity == "tmdb:1/S01E02"
+    _press(session, view, "plot")
+    tracker = TrackerDB(opened["db_path"])
+    assert tracker.get_keep("episode", "tmdb:1/S01E02")["plot"]["locked"] is True
+    assert tracker.get_keep("episode", "Show S01E02") == {}
+    tracker.close()
+
+
+def test_unlock_after_a_scan_moved_the_row_writes_nothing_and_reloads(opened, monkeypatch):
+    _show_episode(opened, monkeypatch, "Show S01E02", locked=("plot",))
+    details.open_details("episode", "12")
+    session, view = opened["shown"][0]
+    tracker = TrackerDB(opened["db_path"])
+    assert tracker.adopt_episode_key(
+        "tmdb:1/S01E02", 12, SHOW_EPISODE["file"]) == "Show S01E02"
+    tracker.close()
+    before = _all_rows(opened["db_path"])
+
+    _press(session, view, "plot")
+
+    assert opened["notes"] == [_PO_STRINGS[32821]]
+    assert _all_rows(opened["db_path"]) == before
+    tracker = TrackerDB(opened["db_path"])
+    assert tracker.get_keep("episode", "tmdb:1/S01E02")["plot"]["locked"] is True
+    tracker.close()
+    view = session.reload()
+    assert session.identity == "tmdb:1/S01E02"
+    _press(session, view, "plot")
+    tracker = TrackerDB(opened["db_path"])
+    assert tracker.get_keep("episode", "tmdb:1/S01E02")["plot"]["locked"] is False
+    tracker.close()
+
+
+def test_keep_on_an_untracked_episode_locks_under_the_scans_key(opened, monkeypatch):
+    _show_episode(opened, monkeypatch)
+    details.open_details("episode", "12")
+    session, view = opened["shown"][0]
+    assert session.identity == "tmdb:1/S01E02"
+    assert session.tracked is False
+
+    _press(session, view, "plot")
+
+    assert opened["notes"] == []
+    tracker = TrackerDB(opened["db_path"])
+    assert tracker.get_keep("episode", "tmdb:1/S01E02")["plot"]["locked"] is True
+    tracker.close()
+
+
+def _old_running_show(opened, monkeypatch, newest):
+    """Show 5, first aired 2010, whose plot was sampled four times and left
+    without a next sample date, and whose genre waits for a date ahead."""
+    show = dict(SHOW_ITEM, premiered="2010-01-01")
+    real = details.kodi.get_item_by_id
+    monkeypatch.setattr(details.kodi, "get_item_by_id",
+                        lambda mt, i: dict(show) if mt is TVSHOW else real(mt, i))
+    monkeypatch.setattr(details.kodi, "newest_episode_dates", newest)
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("tvshow", "tmdb:250000", "Het gouden uur", kodi_id=5,
+                        tmdb_id="250000")
+    for _ in range(4):
+        tracker.record_field_fetch("tvshow", "tmdb:250000", "plot", next_retry=None)
+    ahead = (date.today() + timedelta(days=20)).isoformat()
+    tracker.record_field_fetch("tvshow", "tmdb:250000", "genre", next_retry=ahead)
+    tracker.commit()
+    tracker.close()
+    details.open_details("tvshow", "5")
+    _session, view = opened["shown"][0]
+    return {r.key: r for r in view.rows}, ahead
+
+
+def test_running_old_show_is_sampled_as_the_scan_samples_it(opened, monkeypatch):
+    newest = (date.today() - timedelta(days=12)).isoformat()
+    rows, ahead = _old_running_show(opened, monkeypatch, lambda tvshowid: {5: newest})
+    plot, genre = dict(rows["plot"].lines), dict(rows["genre"].lines)
+    # NULL next_retry on a young show: due (maturity.apply_running_show).
+    assert rows["plot"].hint != _PO_STRINGS[32547]
+    assert plot[_PO_STRINGS[32530]] == _PO_STRINGS[32539]
+    # Young by its newest episode: not settled, waits for its next date.
+    assert rows["genre"].hint != _PO_STRINGS[32547]
+    assert genre[_PO_STRINGS[32530]] == long_date(ahead)
+
+
+def test_show_whose_newest_episode_cannot_be_read_ages_from_its_first_air_date(
+        opened, monkeypatch):
+    def fail(tvshowid):
+        raise details.KodiQueryError("no answer")
+
+    with patch.object(details, "log") as log:
+        rows, _ahead = _old_running_show(opened, monkeypatch, fail)
+    assert opened["notes"] == []
+    assert "details.decorate_failed" in [
+        c.kwargs.get("event") for c in log.warning.call_args_list]
+    # Aired in 2010: settled, as without a newest episode date.
+    for field in ("plot", "genre"):
+        assert rows[field].hint == _PO_STRINGS[32547]
+        assert dict(rows[field].lines)[_PO_STRINGS[32530]] == _PO_STRINGS[32538]
+
+
+def test_season_takes_the_show_tmdb_id_kodi_holds_now(opened, monkeypatch):
+    """The scan lists seasons with the show context's TMDB id, Kodi's first."""
+    opened["settings"]["toggles"] = frozenset({"posters"})
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("tvshow", "tmdb:99", "Het gouden uur", kodi_id=5, tmdb_id="99")
+    tracker.commit()
+    tracker.close()
+    set_kodi_shows({5: "10"}, "Het gouden uur")
+    real = details.kodi.get_item_by_id
+    monkeypatch.setattr(details.kodi, "get_item_by_id",
+                        lambda mt, i: dict(SEASON_ITEM) if mt is SEASON else real(mt, i))
+
+    details.open_details("season", "30")
+
+    session, view = opened["shown"][0]
+    assert session.identity == "tmdb:10/S02"
+    assert ("TMDB", "10") in [(n, t.split(",")[0]) for n, t in view.rows[0].lines]
+
+
+def test_episode_duplicate_row_is_read_under_its_old_own_key(opened, monkeypatch):
+    """An old ``<key>|<file>`` row of this file is the episode's own row:
+    read before the plain key, as the scan moves it."""
+    old_own = "Show S01E02|" + SHOW_EPISODE["file"]
+    _show_episode(opened, monkeypatch, old_own, locked=("plot",))
+    before = _all_rows(opened["db_path"])
+
+    details.open_details("episode", "12")
+
+    session, view = opened["shown"][0]
+    assert session.identity == old_own
+    assert next(r for r in view.rows if r.key == "plot").locked
+    tracker = TrackerDB(opened["db_path"])
+    try:
+        keys = details._read_identity(tracker, details.EPISODE, dict(SHOW_EPISODE), 12, {})
+    finally:
+        tracker.close()
+    assert keys == (old_own, "tmdb:1/S01E02|" + SHOW_EPISODE["file"], False)
+    assert _all_rows(opened["db_path"]) == before
+
+
+def _two_library_seasons(opened, monkeypatch):
+    """One show in two libraries (Kodi shows 1 and 2, one TMDB id); copy
+    A's season 30 holds the plain season row with a locked poster."""
+    opened["settings"]["toggles"] = frozenset({"posters"})
+    opened["shows"].shows = {
+        1: {"uniqueid": {"tmdb": "71446"}, "title": "Money Heist", "premiered": ""},
+        2: {"uniqueid": {"tmdb": "71446"}, "title": "La casa de papel", "premiered": ""},
+    }
+    seasons = {30: dict(SEASON_ITEM, seasonid=30, tvshowid=1, season=1),
+               31: dict(SEASON_ITEM, seasonid=31, tvshowid=2, season=1)}
+    shows = {1: dict(SHOW_ITEM, tvshowid=1, file="/series/EN/"),
+             2: dict(SHOW_ITEM, tvshowid=2, file="/series/ES/")}
+    monkeypatch.setattr(details.kodi, "get_item_by_id", lambda mt, i: dict(
+        (seasons if mt is SEASON else shows)[i]))
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("season", "tmdb:71446/S01", kodi_id=30)
+    tracker.set_locked("season", "tmdb:71446/S01", "poster", True)
+    tracker.commit()
+    tracker.close()
+
+
+def test_season_of_a_second_library_copy_reads_its_own_key(opened, monkeypatch):
+    _two_library_seasons(opened, monkeypatch)
+    before = _all_rows(opened["db_path"])
+
+    details.open_details("season", "31")
+
+    session, view = opened["shown"][0]
+    assert session.identity == "tmdb:71446/S01|/series/ES/"
+    assert session.tracked is False
+    assert opened["shows"].calls == [2, 1]
+    assert not next(r for r in view.rows if r.key == "poster").locked
+    assert _all_rows(opened["db_path"]) == before
+    tracker = TrackerDB(opened["db_path"])
+    assert tracker.get_item("season", "tmdb:71446/S01")["kodi_id"] == 30
+    assert tracker.get_keep("season", "tmdb:71446/S01")["poster"]["locked"] is True
+    tracker.close()
+
+
+def test_season_whose_holder_show_cannot_be_read_shows_the_row(opened, monkeypatch):
+    _two_library_seasons(opened, monkeypatch)
+    real = opened["shows"]
+
+    def shows(tvshowid=None):
+        if tvshowid == 1:
+            raise details.KodiQueryError("no answer")
+        return real(tvshowid)
+
+    monkeypatch.setattr(details.kodi, "get_show_ids", shows)
+
+    details.open_details("season", "31")
+
+    session, _view = opened["shown"][0]
+    assert session.identity == "tmdb:71446/S01"
