@@ -310,11 +310,14 @@ changed since this window opened." and the window reloads. Press the button
 again to save.
 
 Each of these buttons, and **Restore original**, also asks Kodi again whose
-MetaMender's record is. When Kodi now names another entry of the same video
-file in it, or does not answer about the entry it names, nothing is saved:
-a notification says "Kodi could not tell whether MetaMender's record
-belongs to this entry, so nothing can be changed here now." and the window
-reloads without buttons, with the reason in the [Ids](#ids) entry.
+MetaMender's record is, and saves nothing when it may not be this entry's.
+The window then reloads without buttons, with the reason in the
+[Ids](#ids) entry, and a notification says:
+
+| Message | What it means |
+|---|---|
+| Kodi lists this file twice. MetaMender manages its other entry, so nothing can be changed here. | Since the window opened, MetaMender's record has come to name the other entry of the same video file. Use Details on that entry. |
+| Kodi could not tell whether MetaMender's record belongs to this entry, so nothing can be changed here now. | Kodi did not answer about this item or about the entry the record names. Try again later. |
 
 ## Movie sets
 

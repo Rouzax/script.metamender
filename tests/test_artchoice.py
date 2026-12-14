@@ -918,6 +918,14 @@ def test_an_undecided_entry_is_refused_at_open(picker, monkeypatch):
     assert picker["notes"] == ["Undecided"]
 
 
+def test_an_unknown_entry_state_is_refused_at_open(picker, monkeypatch):
+    monkeypatch.setattr(artchoice.details, "_read_identity",
+                        lambda *args, **kwargs: (IDENT, IDENT, "third"))
+    assert _choose() == artchoice.NO_IDENTITY
+    assert picker["fetches"] == [] and picker["windows"] == []
+    assert picker["notes"] == ["Undecided"]
+
+
 def test_a_gone_item_is_refused_at_open(picker):
     picker["item"] = {}
     assert _choose() == artchoice.CHANGED

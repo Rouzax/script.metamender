@@ -419,8 +419,7 @@ def get_item_by_id(
 
     Args:
         media_type: The media type to query (MOVIE, TVSHOW, SEASON,
-            EPISODE or SET). Kodi has no file on a season or a movie set,
-            so their listings never carry one.
+            EPISODE or SET).
         item_id: The Kodi database ID for the item.
         art: As for get_all_items.
 

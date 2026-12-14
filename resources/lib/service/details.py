@@ -18,7 +18,8 @@ Logging:
         - details.identity_changed (INFO): Keep or Unlock wrote nothing, a
           scan moved the item's row to another key since the window opened
         - details.entry_changed (INFO): Restore, Keep or Unlock wrote
-          nothing, the rows may no longer be the item's own
+          nothing, the rows may no longer be the item's own or Kodi did not
+          answer about the item
         - details.unlocked (INFO): only once the unlock is committed
         - details.error (ERROR): Reading the item or a window action raised
 """
@@ -581,10 +582,13 @@ def _heading(media_type: MediaType, item: dict[str, Any]) -> str:
 _LOCK_SAVED = "saved"
 _LOCK_FAILED = "failed"
 _ROW_MOVED = "moved"
-# Restore, Keep or Unlock found the rows may no longer be the item's own.
-_NOT_OWN = "not_own"
-# Told for _NOT_OWN: Kodi could not tell whether the record is this entry's.
-_NOT_OWN_MESSAGE = 32825
+# Restore, Keep or Unlock found at the press that the rows may not be the
+# item's own: another Kodi entry for the same file holds them, or Kodi did
+# not answer about the item or the entry the row records. Each is told as
+# the window's Ids entry and Choose image tell it.
+_SECOND_ENTRY = "second_entry"
+_UNDECIDED_ENTRY = "undecided_entry"
+_NOT_OWN_MESSAGES = {_SECOND_ENTRY: 32789, _UNDECIDED_ENTRY: 32825}
 
 
 class DetailsSession:
@@ -698,9 +702,9 @@ class DetailsSession:
         """One of the row's buttons: restore the original, keep the value as
         it is, or unlock the field, each under the scan lock. A running scan
         writes the tracker for long stretches, so the press says so at once
-        rather than waiting on the database. Each first asks whose the rows
-        are now (_entry_now), as Choose image does before it saves: rows
-        that may be another entry's are left alone."""
+        rather than waiting on the database. Each first asks Kodi whose the
+        rows are now (_press_check), as Choose image does before it saves:
+        rows that may be another entry's are left alone."""
         from resources.lib.ui.details_model import (
             ACTION_KEEP,
             ACTION_RESTORE,
@@ -721,8 +725,12 @@ class DetailsSession:
         result = FAILED
         try:
             tracker = TrackerDB(_get_db_path())
-            if self._entry_now(tracker) != ENTRY_OWN:
-                result = _NOT_OWN
+            refusal = self._press_check(tracker)
+            if refusal == _ROW_MOVED:
+                # Told as restore_field tells a stale key.
+                result = CHANGED
+            elif refusal is not None:
+                result = refusal
             else:
                 result = restore_field(
                     tracker, self.media_type, self.kodi_id, self.identity, row.key
@@ -733,8 +741,8 @@ class DetailsSession:
             release_scan_lock()
             if tracker is not None:
                 tracker.close()
-        if result == _NOT_OWN:
-            self._refuse_not_own(row)
+        if result in _NOT_OWN_MESSAGES:
+            self._refuse_not_own(row, result)
         elif result == CHANGED:
             # Also what a stale identity gives (a scan adopted the row while
             # the window was open); the reload that follows finds it again.
@@ -758,28 +766,30 @@ class DetailsSession:
                      event="details.identity_changed", identity=self.identity,
                      media_type=self.media_type.name, field=row.key)
             notify(lang(32821))  # Nothing was saved: the item changed
-        elif outcome == _NOT_OWN:
-            self._refuse_not_own(row)
+        elif outcome in _NOT_OWN_MESSAGES:
+            self._refuse_not_own(row, outcome)
         elif outcome == _LOCK_FAILED:
             # Could not save the lock, so the field is not kept / Could not unlock
             notify(lang(32627 if keep else 32596))
 
     def _save_lock(self, field: str, keep: bool) -> str:
         """Lock (``keep``) or unlock the field and release the scan lock:
-        _LOCK_SAVED, _LOCK_FAILED (an error is logged here), _ROW_MOVED or
-        _NOT_OWN, the last two with nothing written. A scan may have moved
-        the row the window read to another key since: a lock written under
-        the old key would sit where no row is and no scan reads, so nothing
-        is written and the reload that follows reads the row under its new
-        key. A window that read no row keeps the scan's key, which Keep
-        locks under."""
+        _LOCK_SAVED, _LOCK_FAILED (an error is logged here), or with nothing
+        written _ROW_MOVED, _SECOND_ENTRY or _UNDECIDED_ENTRY. A scan may
+        have moved the row the window read to another key since, or the
+        item's rows may now be found under another key: a lock written under
+        the old key would sit where no row is and no scan reads, or on a
+        row that is not the item's, so nothing is written and the reload
+        that follows reads the rows under their new key. A window that read
+        no row keeps the scan's key, which Keep locks under."""
         tracker = None
         try:
             tracker = TrackerDB(_get_db_path())
             if self.tracked and tracker.get_item(self.media_type.name, self.identity) is None:
                 return _ROW_MOVED
-            if self._entry_now(tracker) != ENTRY_OWN:
-                return _NOT_OWN
+            refusal = self._press_check(tracker)
+            if refusal is not None:
+                return refusal
             if keep:
                 done = keep_field(tracker, self.media_type, self.identity, field) == KEPT
             else:
@@ -794,29 +804,38 @@ class DetailsSession:
             if tracker is not None:
                 tracker.close()
 
-    def _entry_now(self, tracker: TrackerDB) -> str:
-        """Whose the rows are as Kodi answers at the press, found the way
-        load finds them: another entry for the same file may have come to
-        hold the row since the window opened, or Kodi may no longer answer
-        about it. A set's rows are always its own. An item Kodi no longer
-        lists is not asked about here; the reload that follows says it is
+    def _press_check(self, tracker: TrackerDB) -> str | None:
+        """None when the rows the window read are still the item's own, as
+        Kodi answers at the press and found the way load finds them; else
+        why not: _UNDECIDED_ENTRY when Kodi does not answer about the item
+        or the entry the row records, _SECOND_ENTRY when another entry for
+        the same file now holds the row, _ROW_MOVED when the item's rows
+        are now under another key. A set's rows are always its own. An item
+        Kodi says is gone passes; the reload that follows says it is
         gone."""
         if self.media_type is SET:
-            return ENTRY_OWN
-        item = kodi.get_item_by_id(self.media_type, self.kodi_id)
-        if not item:
-            return ENTRY_OWN
+            return None
+        status, item = kodi.lookup_item(self.media_type, self.kodi_id)
+        if status == kodi.ITEM_FAILED:
+            return _UNDECIDED_ENTRY
+        if item is None:
+            return None
         show_contexts: dict[int, ShowContext] = {}
         if self.media_type is SEASON:
             show_contexts = _enrich_season(tracker, item)
-        return _read_identity(tracker, self.media_type, item, self.kodi_id,
-                              show_contexts, with_age=False)[2]
+        key, _scan_key, entry = _read_identity(
+            tracker, self.media_type, item, self.kodi_id, show_contexts, with_age=False)
+        if entry == ENTRY_SECOND:
+            return _SECOND_ENTRY
+        if entry != ENTRY_OWN:
+            return _UNDECIDED_ENTRY
+        return _ROW_MOVED if key != self.identity else None
 
-    def _refuse_not_own(self, row: DetailRow) -> None:
+    def _refuse_not_own(self, row: DetailRow, refusal: str) -> None:
         log.info("The rows may no longer be the item's own, nothing saved",
                  event="details.entry_changed", identity=self.identity,
-                 media_type=self.media_type.name, field=row.key)
-        notify(lang(_NOT_OWN_MESSAGE))
+                 media_type=self.media_type.name, field=row.key, cause=refusal)
+        notify(lang(_NOT_OWN_MESSAGES[refusal]))
 
     def choose_image(self, row: DetailRow) -> None:
         """The row's Choose image button: fetch the slot's candidates, show

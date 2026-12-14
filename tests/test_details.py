@@ -606,10 +606,93 @@ def test_action_on_an_entry_that_is_no_longer_its_own_writes_nothing(
         session.run_action(row, row.actions[0])
 
     upd.assert_not_called()
-    assert opened["notes"] == [_PO_STRINGS[32825]]
+    assert opened["notes"] == [_PO_STRINGS[32789 if state == "second" else 32825]]
     assert _all_rows(opened["db_path"]) == before
     assert opened["calls"]["acquire"] == 1 and opened["calls"]["release"] == 1
     assert all(r.actions == () for r in session.reload().rows[1:])
+
+
+def _restore_unlock_keep(opened):
+    """Movie 7 holds the row, with a restorable plot, a locked genre and a
+    studio to keep; the window is open on it. Returns the session and the
+    rows by field."""
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("movie", "tmdb:949", "Heat", kodi_id=7)
+    tracker.keep_original("movie", "tmdb:949", "plot", "old plot")
+    tracker.set_written_fp("movie", "tmdb:949", "plot", fingerprint("new plot"))
+    tracker.set_locked("movie", "tmdb:949", "genre", True)
+    tracker.commit()
+    tracker.close()
+    details.open_details("movie", "7")
+    session, view = opened["shown"][0]
+    return session, {r.key: r for r in view.rows}
+
+
+@pytest.mark.parametrize("field", ["plot", "genre", "studio"],
+                         ids=["restore", "unlock", "keep"])
+def test_action_when_kodi_does_not_answer_about_the_item_writes_nothing(
+        opened, monkeypatch, field):
+    session, rows = _restore_unlock_keep(opened)
+    monkeypatch.setattr(details.kodi, "lookup_item",
+                        lambda mt, i, art=False: (details.kodi.ITEM_FAILED, None))
+    before = _all_rows(opened["db_path"])
+
+    with patch.object(details.kodi, "update_item", return_value=True) as upd:
+        session.run_action(rows[field], rows[field].actions[0])
+
+    upd.assert_not_called()
+    assert opened["notes"] == [_PO_STRINGS[32825]]
+    assert _all_rows(opened["db_path"]) == before
+    assert opened["calls"]["release"] == 1
+
+
+@pytest.mark.parametrize("field", ["genre", "studio"], ids=["unlock", "keep"])
+def test_lock_action_after_the_item_resolves_to_another_key_writes_nothing(
+        opened, monkeypatch, field):
+    """At the press the item's rows are found under another key than the
+    window read (its file-qualified row now exists), while the old row is
+    still there: nothing is written under the old key and the window
+    reloads."""
+    session, rows = _restore_unlock_keep(opened)
+    own = "tmdb:949|/movies/Heat.mkv"
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("movie", own, "Heat", kodi_id=7)
+    tracker.upsert_item("movie", "tmdb:949", kodi_id=8)
+    tracker.commit()
+    tracker.close()
+    entries = {7: MOVIE_ITEM, 8: dict(MOVIE_ITEM, movieid=8, file="/movies/Heat (copy).mkv")}
+    monkeypatch.setattr(details.kodi, "get_item_by_id",
+                        lambda mt, i: dict(entries[i]) if i in entries else None)
+    before = _all_rows(opened["db_path"])
+
+    session.run_action(rows[field], rows[field].actions[0])
+
+    assert opened["notes"] == [_PO_STRINGS[32821]]
+    assert _all_rows(opened["db_path"]) == before
+    session.reload()
+    assert session.identity == own
+
+
+def test_restore_after_the_item_resolves_to_another_key_writes_nothing(
+        opened, monkeypatch):
+    session, rows = _restore_unlock_keep(opened)
+    own = "tmdb:949|/movies/Heat.mkv"
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("movie", own, "Heat", kodi_id=7)
+    tracker.upsert_item("movie", "tmdb:949", kodi_id=8)
+    tracker.commit()
+    tracker.close()
+    entries = {7: MOVIE_ITEM, 8: dict(MOVIE_ITEM, movieid=8, file="/movies/Heat (copy).mkv")}
+    monkeypatch.setattr(details.kodi, "get_item_by_id",
+                        lambda mt, i: dict(entries[i]) if i in entries else None)
+    before = _all_rows(opened["db_path"])
+
+    with patch.object(details.kodi, "update_item", return_value=True) as upd:
+        session.run_action(rows["plot"], rows["plot"].actions[0])
+
+    upd.assert_not_called()
+    assert opened["notes"] == [_PO_STRINGS[32590]]
+    assert _all_rows(opened["db_path"]) == before
 
 
 def _restorable(opened):
