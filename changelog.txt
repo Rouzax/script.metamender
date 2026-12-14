@@ -91,6 +91,14 @@ Bug Fixes:
     the cases a scan leaves the item unchecked; Keep, Unlock, Restore
     and Choose image could otherwise write to another entry's record,
     such as the same show in a second library.
+  - Restore original, Keep this value and Let MetaMender update this
+    again in the Details window ask again whose MetaMender's record is
+    when pressed, as Choose image does before it saves: when it may now
+    be another entry's (Kodi names a second entry of the same file in
+    it, or does not answer about the entry it names), nothing is saved,
+    the notification is string 32825 and the window reloads read-only.
+    The Details window also shows an item read-only for any entry state
+    other than its own, not only the two it names.
 
 Internal:
   - Episode identity is "<show key>/SxxEyy", where the show key is the

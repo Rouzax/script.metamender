@@ -557,6 +557,7 @@ def test_details_when_kodi_does_not_answer_about_the_holder_shows_the_row(
     _second_entry(opened, monkeypatch)
     monkeypatch.setattr(details.kodi, "lookup_item",
                         lambda mt, i, art=False: (details.kodi.ITEM_FAILED, None))
+    before = _all_rows(opened["db_path"])
 
     details.open_details("movie", "8")
 
@@ -565,6 +566,50 @@ def test_details_when_kodi_does_not_answer_about_the_holder_shows_the_row(
     assert ("", _PO_STRINGS[32789]) not in view.rows[0].lines
     assert ("", _PO_STRINGS[32825]) in view.rows[0].lines
     assert all(r.actions == () for r in view.rows[1:])
+    assert _all_rows(opened["db_path"]) == before
+
+
+@pytest.mark.parametrize("state", ["second", "undecided"])
+@pytest.mark.parametrize("field", ["plot", "genre", "studio"],
+                         ids=["restore", "unlock", "keep"])
+def test_action_on_an_entry_that_is_no_longer_its_own_writes_nothing(
+        opened, monkeypatch, field, state):
+    """The window opened on movie 7 as the row's own entry; before the press
+    the row came to record movie 8, the same file. A press on 7 then writes
+    nothing and says Kodi could not tell whose the row is; the reload that
+    follows shows the rows read-only."""
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("movie", "tmdb:949", "Heat", kodi_id=7)
+    tracker.keep_original("movie", "tmdb:949", "plot", "old plot")
+    tracker.set_written_fp("movie", "tmdb:949", "plot", fingerprint("new plot"))
+    tracker.set_locked("movie", "tmdb:949", "genre", True)
+    tracker.commit()
+    tracker.close()
+    details.open_details("movie", "7")
+    session, view = opened["shown"][0]
+    row = next(r for r in view.rows if r.key == field)
+    assert row.actions == ({"plot": "restore", "genre": "unlock",
+                            "studio": "keep"}[field],)
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("movie", "tmdb:949", kodi_id=8)
+    tracker.commit()
+    tracker.close()
+    entries = {7: MOVIE_ITEM, 8: dict(MOVIE_ITEM, movieid=8)}
+    monkeypatch.setattr(details.kodi, "get_item_by_id",
+                        lambda mt, i: dict(entries[i]) if i in entries else None)
+    if state == "undecided":
+        monkeypatch.setattr(details.kodi, "lookup_item",
+                            lambda mt, i, art=False: (details.kodi.ITEM_FAILED, None))
+    before = _all_rows(opened["db_path"])
+
+    with patch.object(details.kodi, "update_item", return_value=True) as upd:
+        session.run_action(row, row.actions[0])
+
+    upd.assert_not_called()
+    assert opened["notes"] == [_PO_STRINGS[32825]]
+    assert _all_rows(opened["db_path"]) == before
+    assert opened["calls"]["acquire"] == 1 and opened["calls"]["release"] == 1
+    assert all(r.actions == () for r in session.reload().rows[1:])
 
 
 def _restorable(opened):
@@ -674,6 +719,15 @@ def test_session_unlock_failure_tells_the_user(opened, failure):
     assert opened["notes"] == [_PO_STRINGS[32596]]
     view = session.load()
     assert next(r for r in view.rows if r.key == "genre").actions == ("unlock",)
+
+
+def test_lock_action_failure_while_reading_the_row_tells_the_user(opened):
+    session, row = _locked_genre(opened)
+    with patch.object(TrackerDB, "get_item",
+                      side_effect=sqlite3.OperationalError("database is locked")):
+        session.run_action(row, row.actions[0])
+    assert opened["notes"] == [_PO_STRINGS[32596]]
+    assert opened["calls"]["acquire"] == 1 and opened["calls"]["release"] == 1
 
 
 def test_session_restore_lock_failure_tells_the_user(opened):

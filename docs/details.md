@@ -309,6 +309,13 @@ this again** save nothing: a notification says "Nothing was saved: the item
 changed since this window opened." and the window reloads. Press the button
 again to save.
 
+Each of these buttons, and **Restore original**, also asks Kodi again whose
+MetaMender's record is. When Kodi now names another entry of the same video
+file in it, or does not answer about the entry it names, nothing is saved:
+a notification says "Kodi could not tell whether MetaMender's record
+belongs to this entry, so nothing can be changed here now." and the window
+reloads without buttons, with the reason in the [Ids](#ids) entry.
+
 ## Movie sets
 
 A movie set's window shows the fields MetaMender manages for the set while

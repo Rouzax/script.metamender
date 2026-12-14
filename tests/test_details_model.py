@@ -558,6 +558,16 @@ def test_undecided_entry_rows_have_no_actions():
     assert rows[0].lines[0] == ("", _STRINGS[32825])
 
 
+def test_an_unknown_entry_state_strips_the_actions():
+    """Only the item's own rows offer actions: a state build_rows does not
+    know fails closed, as if Kodi could not say whose the rows are."""
+    item = {"title": "T", "poster": _POSTER, "fanart": _POSTER}
+    rows = build_rows(MOVIE, item, {}, {}, {}, TODAY, fields=["poster", "fanart", "plot"],
+                      entry="third")
+    assert [r.actions for r in rows] == [()] * len(rows)
+    assert rows[0].lines[0] == ("", _STRINGS[32825])
+
+
 def test_chosen_by_you_label():
     row = _art_rows({"fanart": "https://assets.fanart.tv/fanart/x.jpg"},
                     fs={"source": "fanart:user"}, media_type=MOVIE, field="fanart")
@@ -568,7 +578,7 @@ def test_chosen_by_you_label():
                                     "Dutch") == "TMDB (chosen by you)"
 
 
-def test_details_source_of_new_art():
+def test_details_source_of_textless_key_art():
     row = _art_rows({"keyart": "https://image.tmdb.org/t/p/original/k.jpg"},
                     fs={"source": "tmdb:textless"}, media_type=MOVIE, field="keyart")
     assert dict(row.lines)["From"] == "TMDB"
@@ -580,6 +590,7 @@ def test_art_row_carries_image():
     empty = _art_rows({"poster": ""}, media_type=MOVIE, field="poster")
     assert empty.image == ""
     assert _by_key(_rows())["plot"].image == ""
+
 
 def test_a_field_the_scan_does_not_manage_offers_no_keep():
     rows = _by_key(_rows(managed=["plot", "rating", "votes", "runtime", "firstaired",
@@ -780,15 +791,15 @@ def test_set_ids_row_says_why_a_set_is_left_alone(reason, name, text):
 @pytest.mark.parametrize("reason", ["no_collection", "no_majority"])
 def test_set_ids_row_says_when_tmdb_was_not_asked_about_every_movie(reason):
     ids = _set_ids(set_reason=reason, set_unasked=True)
-    assert ("", "Left alone for now: MetaMender has not yet asked TMDB about all of "
-               "its movies") in ids.lines
+    assert ("", ("Left alone for now: MetaMender has not yet asked TMDB about all of "
+                 "its movies")) in ids.lines
     assert not any("has no collection" in text or "no TMDB collection holds" in text
                    for _key, text in ids.lines)
 
 
 def test_movie_ids_row_says_a_readded_movie_is_no_longer_moved():
     item = {"movieid": 7, "title": "Heat", "plot": "", "poster": "",
-            "set_move": dict(user=True, readded=True, set="Favourites")}
+            "set_move": {"user": True, "readded": True, "set": "Favourites"}}
     rows = build_rows(MOVIE, item, {"tmdb_id": "949"}, {}, {}, TODAY)
     ids = next(r for r in rows if r.key == "ids")
     assert ("", "Left in the set Favourites: MetaMender no longer moves this movie") in ids.lines

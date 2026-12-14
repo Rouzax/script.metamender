@@ -73,7 +73,12 @@ from resources.lib.engine.sets import (
     LEFT_SHARED,
     LEFT_TIE_LIBRARY,
 )
-from resources.lib.service.details import can_restore
+from resources.lib.service.details import (
+    ENTRY_OWN,
+    ENTRY_SECOND,
+    ENTRY_UNDECIDED,
+    can_restore,
+)
 from resources.lib.ui.field_labels import FIELD_LABELS
 from resources.lib.utils import is_empty, lang, remove_suffix
 
@@ -187,9 +192,9 @@ _SET_NOT_ASKED = 32823
 _ADDED_HERE = 32786
 _ADDED_BY_METAMENDER = 32785
 # The Ids entry's first line when the rows may not be the item's, by
-# whose they are (details.ENTRY_SECOND, details.ENTRY_UNDECIDED): another
-# Kodi entry for the same file holds them, or Kodi could not say.
-_ENTRY_NOTES = {"second": 32789, "undecided": 32825}
+# whose they are: another Kodi entry for the same file holds them, or Kodi
+# could not say. A state not listed here reads as the latter.
+_ENTRY_NOTES = {ENTRY_SECOND: 32789, ENTRY_UNDECIDED: 32825}
 
 
 @dataclass
@@ -643,7 +648,7 @@ def build_rows(
     managed: Iterable[str] | None = None,
     cert_country_missing: bool = False,
     threshold_days: int = DEFAULT_THRESHOLD_DAYS,
-    entry: str = "",
+    entry: str = ENTRY_OWN,
 ) -> list[DetailRow]:
     """The Ids entry, then the fields grouped updated, left as it is and
     waiting, each group in the scan's field order (sorted by name).
@@ -656,11 +661,12 @@ def build_rows(
     age rating country is set up.
     ``threshold_days`` is the stale_threshold_days setting, which decides
     when a field is settled. Rating and votes are one "Rating" row.
-    ``entry`` says whose the rows are (details._read_identity): "" the
-    item's own; "second" another Kodi entry for the same file holds them;
-    "undecided" Kodi could not say, as the scan leaves the item unchecked.
-    For the last two the Ids entry says so and no row has an action: a
-    Restore, Lock or picked image here could act on another entry's row.
+    ``entry`` says whose the rows are (details._read_identity): ENTRY_OWN
+    the item's own; ENTRY_SECOND another Kodi entry for the same file holds
+    them; ENTRY_UNDECIDED Kodi could not say, as the scan leaves the item
+    unchecked. For any but the item's own the Ids entry says so and no row
+    has an action: a Restore, Lock or picked image here could act on
+    another entry's row.
     """
     names = sorted(set(fields if fields is not None else media_type.backfill_fields))
     managed_set = set(managed) if managed is not None else set(names)
@@ -678,10 +684,9 @@ def build_rows(
         for f in names
     ]
     ids = _ids_row(media_type, item, item_row)
-    note = _ENTRY_NOTES.get(entry)
-    if note is not None:
+    if entry != ENTRY_OWN:
         rows = [replace(r, actions=()) for r in rows]
-        ids.lines.insert(0, ("", lang(note)))
+        ids.lines.insert(0, ("", lang(_ENTRY_NOTES.get(entry, _ENTRY_NOTES[ENTRY_UNDECIDED]))))
     ordered = [ids]
     for group in GROUP_HEADINGS:
         ordered.extend(r for r in rows if r.group == group)
