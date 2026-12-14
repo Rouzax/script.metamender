@@ -342,7 +342,7 @@ def _holder_identity(
 ) -> str | None:
     """The identity the row's recorded Kodi entry computes, given its show's
     ids as the scan's _cached_lookup gives them; None when its show cannot
-    be read, which counts as Kodi not answering."""
+    be read or Kodi does not list it, which counts as Kodi not answering."""
     if media_type not in (SEASON, EPISODE):
         return compute_identity(other, media_type)
     try:
@@ -358,13 +358,21 @@ def _holder_identity(
     return compute_identity(other, media_type)
 
 
+# Whose the rows _read_identity found are: the item's own; the other Kodi
+# entry's for the same file; or not known, because Kodi did not answer about
+# the entry the row records (the scan leaves the item unchecked then).
+ENTRY_OWN = ""
+ENTRY_SECOND = "second"
+ENTRY_UNDECIDED = "undecided"
+
+
 def _read_identity(
     tracker: TrackerDB, media_type: MediaType, item: dict[str, Any], kodi_id: int,
     show_contexts: dict[int, ShowContext], with_age: bool = True,
-) -> tuple[str, str, bool]:
-    """(the key the item's rows are under now, the key the scan uses, whether
-    the item is a second Kodi entry for a file whose other entry holds the
-    row), found the way scan._resolve_identity finds them but without its
+) -> tuple[str, str, str]:
+    """(the key the item's rows are under now, the key the scan uses, whose
+    the rows are: ENTRY_OWN, ENTRY_SECOND or ENTRY_UNDECIDED), found the way
+    scan._resolve_identity finds them but without its
     writes: opening the window must change nothing, so a row the next scan
     would adopt is read under its current identity. The two keys differ only
     for such a row. An episode's row is found as adopt_episode_key would
@@ -372,23 +380,26 @@ def _read_identity(
     which need the scan's listing.
 
     The item is decorated first (_decorate), so its key and age are the
-    scan's; a caller that shows no age passes ``with_age=False``. ``show_contexts`` holds the shows already read and takes any
-    the holder's needs. The row's recorded Kodi id is asked about with
+    scan's; a caller that shows no age passes ``with_age=False``.
+    ``show_contexts`` holds the shows already read and takes any the
+    holder's needs. The row's recorded Kodi id is asked about with
     lookup_item: a gone entry (a re-add) is an expected answer, not a
-    warning. When Kodi does not answer, or the holder episode's show cannot
-    be read, the row is read as the item's own."""
+    warning. When Kodi does not answer about the holder, or the holder's
+    show cannot be read or is not listed, the row is read under its current
+    key as ENTRY_UNDECIDED, without actions: the scan leaves the item
+    unchecked then, and neither decides nor writes anything."""
     _decorate(tracker, media_type, item, show_contexts, with_age)
     identity = compute_identity(item, media_type)
     if not identity:
         # A season of a show with no TMDB id, an episode of a show Kodi does
         # not list: the scan skips it, so it has no row.
-        return "", "", False
+        return "", "", ENTRY_OWN
     file_path = item.get("file", "")
     own = "{}|{}".format(identity, file_path)
     if media_type is EPISODE:
         adoptable = tracker.adoptable_episode_key(own, kodi_id, file_path)
         if adoptable is not None:
-            return adoptable, own, False
+            return adoptable, own, ENTRY_OWN
     row = tracker.get_item(media_type.name, own)
     row_identity = own
     if row is None:
@@ -401,24 +412,24 @@ def _read_identity(
         else:
             adoptable = tracker.adoptable_identity(media_type.name, identity, kodi_id)
         if adoptable is not None:
-            return adoptable, identity, False
+            return adoptable, identity, ENTRY_OWN
         row = tracker.get_item(media_type.name, identity)
         row_identity = identity
     holder = row.get("kodi_id") if row else None
     if holder is None or holder == kodi_id:
-        return row_identity, row_identity, False
+        return row_identity, row_identity, ENTRY_OWN
     status, other = kodi.lookup_item(media_type, holder)
     if status == kodi.ITEM_FAILED:
-        return row_identity, row_identity, False
+        return row_identity, row_identity, ENTRY_UNDECIDED
     other_identity = (_holder_identity(tracker, media_type, other, show_contexts)
                       if other is not None else "")
     if other_identity is None:
-        return row_identity, row_identity, False
+        return row_identity, row_identity, ENTRY_UNDECIDED
     if other is not None and other_identity == identity:
         if other.get("file") == file_path:
-            return row_identity, row_identity, True
-        return own, own, False
-    return row_identity, row_identity, False
+            return row_identity, row_identity, ENTRY_SECOND
+        return own, own, ENTRY_OWN
+    return row_identity, row_identity, ENTRY_OWN
 
 
 def _enrich_season(tracker: TrackerDB, item: dict[str, Any]) -> dict[int, ShowContext]:
@@ -593,9 +604,9 @@ class DetailsSession:
                 if keys is None:
                     return None
                 identity, scan_identity = keys
-                second_entry = False
+                entry = ENTRY_OWN
             else:
-                identity, scan_identity, second_entry = _read_identity(
+                identity, scan_identity, entry = _read_identity(
                     tracker, self.media_type, item, self.kodi_id, show_contexts)
             if self.media_type is MOVIE:
                 _add_set_move(tracker, item, self.kodi_id)
@@ -637,7 +648,7 @@ class DetailsSession:
             managed=managed,
             cert_country_missing=certifications_on(self.media_type, enabled) and not cert_usable,
             threshold_days=settings["stale_threshold_days"],
-            second_entry=second_entry,
+            entry=entry,
         )
         return DetailsView(
             _heading(self.media_type, item), header_line(item_row, fs_map, folder), rows

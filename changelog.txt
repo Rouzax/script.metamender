@@ -71,6 +71,15 @@ Bug Fixes:
   - A web image link with no path (such as http://thetvdb.com) counts as
     a broken link, like one that ends in a slash, so it is replaced
     instead of being kept as art.
+  - The Details window shows an item read-only when Kodi cannot say
+    whether MetaMender's record belongs to it (Kodi does not answer about
+    the entry the record names, or that entry's show cannot be read or
+    is not listed), with "Kodi could not tell whether MetaMender's record
+    belongs to this entry, so nothing can be changed here now." (string
+    32825), and Choose image refuses with the same message. These are
+    the cases a scan leaves the item unchecked; Keep, Unlock, Restore
+    and Choose image could otherwise write to another entry's record,
+    such as the same show in a second library.
 
 Internal:
   - Episode identity is "<show key>/SxxEyy", where the show key is the

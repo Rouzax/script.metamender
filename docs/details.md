@@ -189,6 +189,7 @@ Instead of the window, a notification says:
 | MetaMender does not track this item, so it cannot keep a chosen image. | For example a season of a show without a TMDB id, or a movie set MetaMender has never managed. |
 | Item not found | The item or movie set is no longer in Kodi's library, for example because it was removed while the Details window was open. |
 | Kodi lists this file twice. MetaMender manages its other entry, so nothing can be changed here. | Use Details on the other entry of the same video file. |
+| Kodi could not tell whether MetaMender's record belongs to this entry, so nothing can be changed here now. | Kodi did not answer about the entry MetaMender's record names. Try again later. |
 
 When only one site answered, the window still opens with that site's
 images, and a line under the heading says which site could not be reached
@@ -223,6 +224,13 @@ other entry, so nothing can be changed here." The fields show what
 MetaMender knows of the item, without **Restore original**, **Keep this
 value** or **Let MetaMender update this again**: those belong to the other
 entry's Details.
+
+When Kodi does not answer about the entry MetaMender's record names (for
+example the same show in a second library whose show Kodi cannot read
+right now), Details says "Kodi could not tell whether MetaMender's record
+belongs to this entry, so nothing can be changed here now." It shows the
+record without any buttons, and a scan leaves the item alone too. Open
+Details again later.
 
 When MetaMender moved a movie out of a duplicate set (see
 [Duplicate sets](libraries.md#duplicate-sets)), the movie's **Ids** entry says

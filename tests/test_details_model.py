@@ -545,8 +545,17 @@ def test_thumb_has_no_choose():
 def test_second_entry_rows_have_no_actions():
     item = {"title": "T", "poster": _POSTER, "fanart": _POSTER}
     rows = build_rows(MOVIE, item, {}, {}, {}, TODAY, fields=["poster", "fanart", "plot"],
-                      second_entry=True)
+                      entry="second")
     assert [r.actions for r in rows] == [()] * len(rows)
+    assert rows[0].lines[0] == ("", _STRINGS[32789])
+
+
+def test_undecided_entry_rows_have_no_actions():
+    item = {"title": "T", "poster": _POSTER, "fanart": _POSTER}
+    rows = build_rows(MOVIE, item, {}, {}, {}, TODAY, fields=["poster", "fanart", "plot"],
+                      entry="undecided")
+    assert [r.actions for r in rows] == [()] * len(rows)
+    assert rows[0].lines[0] == ("", _STRINGS[32825])
 
 
 def test_chosen_by_you_label():

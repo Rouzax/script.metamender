@@ -563,6 +563,8 @@ def test_details_when_kodi_does_not_answer_about_the_holder_shows_the_row(
     session, view = opened["shown"][0]
     assert session.identity == "tmdb:949"
     assert ("", _PO_STRINGS[32789]) not in view.rows[0].lines
+    assert ("", _PO_STRINGS[32825]) in view.rows[0].lines
+    assert all(r.actions == () for r in view.rows[1:])
 
 
 def _restorable(opened):
@@ -1463,7 +1465,7 @@ def test_episode_duplicate_row_is_read_under_its_old_own_key(opened, monkeypatch
         keys = details._read_identity(tracker, details.EPISODE, dict(SHOW_EPISODE), 12, {})
     finally:
         tracker.close()
-    assert keys == (old_own, "tmdb:1/S01E02|" + SHOW_EPISODE["file"], False)
+    assert keys == (old_own, "tmdb:1/S01E02|" + SHOW_EPISODE["file"], details.ENTRY_OWN)
     assert _all_rows(opened["db_path"]) == before
 
 
@@ -1506,18 +1508,29 @@ def test_season_of_a_second_library_copy_reads_its_own_key(opened, monkeypatch):
     tracker.close()
 
 
-def test_season_whose_holder_show_cannot_be_read_shows_the_row(opened, monkeypatch):
+@pytest.mark.parametrize("failure", ["raises", "unlisted"])
+def test_season_whose_holder_show_cannot_be_read_shows_the_row(opened, monkeypatch, failure):
+    """The scan leaves the season unchecked when the holder's show cannot be
+    read or Kodi does not list it: Details shows the row read-only and says
+    why, and changes nothing."""
     _two_library_seasons(opened, monkeypatch)
-    real = opened["shows"]
+    if failure == "raises":
+        real = opened["shows"]
 
-    def shows(tvshowid=None):
-        if tvshowid == 1:
-            raise details.KodiQueryError("no answer")
-        return real(tvshowid)
+        def shows(tvshowid=None):
+            if tvshowid == 1:
+                raise details.KodiQueryError("no answer")
+            return real(tvshowid)
 
-    monkeypatch.setattr(details.kodi, "get_show_ids", shows)
+        monkeypatch.setattr(details.kodi, "get_show_ids", shows)
+    else:
+        del opened["shows"].shows[1]
+    before = _all_rows(opened["db_path"])
 
     details.open_details("season", "31")
 
-    session, _view = opened["shown"][0]
+    session, view = opened["shown"][0]
     assert session.identity == "tmdb:71446/S01"
+    assert ("", _PO_STRINGS[32825]) in view.rows[0].lines
+    assert all(r.actions == () for r in view.rows[1:])
+    assert _all_rows(opened["db_path"]) == before

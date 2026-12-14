@@ -181,8 +181,10 @@ _MOVED_BY_YOU = 32773
 # The same for a movie that was in no set: MetaMender added it.
 _ADDED_HERE = 32786
 _ADDED_BY_METAMENDER = 32785
-# A second Kodi entry for a file whose other entry holds the item's row.
-_SECOND_ENTRY = 32789
+# The Ids entry's first line when the rows may not be the item's, by
+# whose they are (details.ENTRY_SECOND, details.ENTRY_UNDECIDED): another
+# Kodi entry for the same file holds them, or Kodi could not say.
+_ENTRY_NOTES = {"second": 32789, "undecided": 32825}
 
 
 @dataclass
@@ -627,7 +629,7 @@ def build_rows(
     managed: Iterable[str] | None = None,
     cert_country_missing: bool = False,
     threshold_days: int = DEFAULT_THRESHOLD_DAYS,
-    second_entry: bool = False,
+    entry: str = "",
 ) -> list[DetailRow]:
     """The Ids entry, then the fields grouped updated, left as it is and
     waiting, each group in the scan's field order (sorted by name).
@@ -640,9 +642,11 @@ def build_rows(
     age rating country is set up.
     ``threshold_days`` is the stale_threshold_days setting, which decides
     when a field is settled. Rating and votes are one "Rating" row.
-    ``second_entry``: Kodi lists the item's file twice and the rows belong to
-    the other entry, so the Ids entry says so and no row has an action: a
-    Restore, Lock or picked image here would act on the other entry's row.
+    ``entry`` says whose the rows are (details._read_identity): "" the
+    item's own; "second" another Kodi entry for the same file holds them;
+    "undecided" Kodi could not say, as the scan leaves the item unchecked.
+    For the last two the Ids entry says so and no row has an action: a
+    Restore, Lock or picked image here could act on another entry's row.
     """
     names = sorted(set(fields if fields is not None else media_type.backfill_fields))
     managed_set = set(managed) if managed is not None else set(names)
@@ -660,9 +664,10 @@ def build_rows(
         for f in names
     ]
     ids = _ids_row(media_type, item, item_row)
-    if second_entry:
+    note = _ENTRY_NOTES.get(entry)
+    if note is not None:
         rows = [replace(r, actions=()) for r in rows]
-        ids.lines.insert(0, ("", lang(_SECOND_ENTRY)))
+        ids.lines.insert(0, ("", lang(note)))
     ordered = [ids]
     for group in GROUP_HEADINGS:
         ordered.extend(r for r in rows if r.group == group)
