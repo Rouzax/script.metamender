@@ -205,6 +205,7 @@ from resources.lib.engine.maturity import (
     FINAL,
     apply_fallback_recheck,
     apply_running_show,
+    apply_settle_capture,
     compute_next_due,
     decide_certification,
     decide_field,
@@ -2332,12 +2333,15 @@ def run_scan(
                     decisions[f] = FETCH_NOW
                     refills.add(f)
                 continue
-            base = decide_field(
-                age,
-                int(fs.get("fetch_count") or 0),
-                fs.get("next_retry"),
-                today,
-                threshold,
+            base = apply_settle_capture(
+                decide_field(
+                    age,
+                    int(fs.get("fetch_count") or 0),
+                    fs.get("next_retry"),
+                    today,
+                    threshold,
+                ),
+                age, fs.get("fetched_at"), today, threshold,
             )
             decisions[f] = apply_running_show(
                 apply_fallback_recheck(

@@ -1,7 +1,8 @@
 from resources.lib.constants import FALLBACK_RECHECKS
 from resources.lib.engine.maturity import (
     FETCH_NOW, SKIP_NOT_DUE, FINAL,
-    apply_fallback_recheck, apply_running_show, compute_next_due, decide_field,
+    apply_fallback_recheck, apply_running_show, apply_settle_capture, compute_next_due,
+    decide_field,
     fallback_recheck_due,
 )
 
@@ -146,3 +147,27 @@ def test_decide_certification():
     assert decide_certification(1, True, 3, "2026-12-01", today) == SKIP_NOT_DUE
     assert decide_certification(5, True, FALLBACK_RECHECKS, "2026-11-01", today) == FINAL
     assert decide_certification(1, True, 0, None, today) == FETCH_NOW
+
+
+def test_settle_capture_samples_a_field_last_sampled_while_young():
+    # Released 400 days ago, last sampled at day 127: never saw the settled value.
+    assert apply_settle_capture(FINAL, 400, "2026-01-01", "2026-09-29", 365) == FETCH_NOW
+
+
+def test_settle_capture_is_taken_once():
+    # Sampled at day 366, past the stability age: settled.
+    assert apply_settle_capture(FINAL, 400, "2026-08-26", "2026-09-29", 365) == FINAL
+
+
+def test_settle_capture_leaves_content_old_when_first_sampled():
+    assert apply_settle_capture(FINAL, 2000, "2026-09-20", "2026-09-29", 365) == FINAL
+
+
+def test_settle_capture_needs_an_age_and_a_sample_date():
+    assert apply_settle_capture(FINAL, None, "2026-01-01", "2026-09-29", 365) == FINAL
+    assert apply_settle_capture(FINAL, 400, None, "2026-09-29", 365) == FINAL
+    assert apply_settle_capture(FINAL, 400, "not a date", "2026-09-29", 365) == FINAL
+
+
+def test_settle_capture_only_changes_final():
+    assert apply_settle_capture(SKIP_NOT_DUE, 400, "2026-01-01", "2026-09-29", 365) == SKIP_NOT_DUE

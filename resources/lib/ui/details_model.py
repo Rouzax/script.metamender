@@ -51,6 +51,7 @@ from resources.lib.engine.maturity import (
     SKIP_NOT_DUE,
     apply_fallback_recheck,
     apply_running_show,
+    apply_settle_capture,
     decide_certification,
     decide_field,
 )
@@ -277,7 +278,8 @@ def _decision(field: str, fs: dict[str, Any], age: int | None, today: str,
     next_retry = fs.get("next_retry")
     if field == "mpaa":
         return decide_certification(count, from_fallback, checks, next_retry, today)
-    base = decide_field(age, count, next_retry, today, threshold)
+    base = apply_settle_capture(decide_field(age, count, next_retry, today, threshold),
+                                age, fs.get("fetched_at"), today, threshold)
     return apply_running_show(
         apply_fallback_recheck(base, from_fallback, checks, next_retry, today),
         running, next_retry,

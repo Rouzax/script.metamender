@@ -4792,6 +4792,57 @@ class TestSettingsFingerprint:
         assert row["next_retry"] in (_today_plus(7), _today_plus(8))
 
 
+class TestSettleCapture:
+    """A field last sampled while its content was young is sampled once more
+    after the content reaches the stability age, then settles."""
+
+    @patch("resources.lib.data.kodi.update_item", return_value=True)
+    @patch("resources.lib.providers.tmdb.fetch_movie")
+    def test_a_field_sampled_young_is_checked_once_after_a_year(
+        self, mock_fetch, _mock_update, tmp_path, kodi_stubs
+    ):
+        mock_fetch.return_value = _tmdb_movie_response(plot="Settled plot")
+        tracker = _make_tracker(tmp_path)
+        tracker.upsert_item("movie", _MOVIE_IDENTITY, kodi_id=1, tmdb_id="12345")
+        for _ in range(4):
+            tracker.record_field_fetch("movie", _MOVIE_IDENTITY, "plot",
+                                       next_retry=_today_minus(35), settings_fp=_fp("plot"))
+        # The last sample was taken at day 100 of a movie now 400 days old.
+        tracker._conn.execute("UPDATE field_status SET fetched_at = ?", (_today_minus(300),))
+        tracker.commit()
+        movie = _make_movie_item(plot="Early plot")
+        movie["premiered"] = _today_minus(400)
+
+        run_scan(MOVIE, tracker, _libs(frozenset({"plot"})), "k",
+                 _make_settings(), items=[dict(movie)])
+        row = _plot_row(tracker)
+        tracker.start_new_cycle()
+        mock_fetch.reset_mock()
+        run_scan(MOVIE, tracker, _libs(frozenset({"plot"})), "k",
+                 _make_settings(), items=[dict(movie, plot="Settled plot")])
+        tracker.close()
+
+        assert (row["fetch_count"], row["fetched_at"]) == (5, date.today().isoformat())
+        assert not mock_fetch.called
+
+    @patch("resources.lib.providers.tmdb.fetch_movie")
+    def test_content_old_when_sampled_is_not_checked_again(
+        self, mock_fetch, tmp_path, kodi_stubs
+    ):
+        tracker = _make_tracker(tmp_path)
+        tracker.upsert_item("movie", _MOVIE_IDENTITY, kodi_id=1, tmdb_id="12345")
+        tracker.record_field_fetch("movie", _MOVIE_IDENTITY, "plot",
+                                   next_retry=_today_minus(30), settings_fp=_fp("plot"))
+        tracker._conn.execute("UPDATE field_status SET fetched_at = ?", (_today_minus(40),))
+        tracker.commit()
+
+        run_scan(MOVIE, tracker, _libs(frozenset({"plot"})), "k",
+                 _make_settings(), items=[_old_movie(plot="Plot")])
+        tracker.close()
+
+        assert not mock_fetch.called
+
+
 class TestExtractIds:
     """Kodi uniqueid values that cannot be an id are dropped, so they are
     never stored in the tracker or sent to a provider."""

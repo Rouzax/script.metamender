@@ -40,6 +40,19 @@ Improvements:
     changed since this window opened." (string 32821) and the window
     reloads under the new key.
 
+Bug Fixes:
+  - A field last sampled while its content was young is sampled once
+    more after the content reaches the stability age
+    (stale_threshold_days, 365 by default), as the Settings and Scans
+    pages say: decide_field settled such a field at that age without
+    the settle-capture its next_retry was set to. The new
+    maturity.apply_settle_capture, composed after decide_field, makes
+    it due when the age at its last sample (fetched_at) was below the
+    threshold; the Details window shows it as due. Upgrade effect: every
+    field that settled this way is sampled once at the first scans after
+    the upgrade, one lookup per item; content first sampled when already
+    old is unchanged.
+
 Internal:
   - Episode identity is "<show key>/SxxEyy", where the show key is the
     first present of tmdb:<id>, tvdb:<id>, imdb:<id>, tvmaze:<id>, else

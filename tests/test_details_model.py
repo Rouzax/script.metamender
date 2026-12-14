@@ -176,6 +176,17 @@ def test_settled_follows_the_maturity_model():
     assert young["director"].hint == "next scan"
 
 
+def test_field_sampled_while_young_is_due_after_the_stability_age():
+    """The scan's settle-capture: last sampled when the episode was 100 days
+    old, now past a year, so it is checked once more."""
+    young = _fs("nothing", count=4, next_retry="2026-08-01", fetched="2025-11-09")
+    rows = _by_key(_rows(item={"firstaired": "2025-08-01"}, fs_map={"director": young}))
+    assert rows["director"].hint == "next scan"
+    settled = dict(young, fetch_count=5, fetched_at="2026-08-02")
+    rows = _by_key(_rows(item={"firstaired": "2025-08-01"}, fs_map={"director": settled}))
+    assert rows["director"].hint == "settled"
+
+
 def test_locked_field_offers_unlock_and_restorable_offers_restore():
     rows = _by_key(_rows(
         fs_map={"title": _fs("locked", count=0, fetched=None)},

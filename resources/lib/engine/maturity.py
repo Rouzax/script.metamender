@@ -109,11 +109,36 @@ def _schedule_step(today_d: date, base: int, jitter: int) -> str:
     return (today_d + timedelta(days=base + j)).isoformat()
 
 
+def apply_settle_capture(
+    decision: str, content_age_days: int | None, fetched_at: str | None,
+    today: str, threshold_days: int,
+) -> str:
+    """Take the settle-capture of a field last sampled while young.
+
+    Composed after decide_field, which settles a field the moment its
+    content reaches the stability age. A field whose last sample was taken
+    before that age has not seen the settled value yet, so it is sampled
+    once more; that sample is taken at or past the stability age and
+    settles it. Content already old when first sampled, and fields with no
+    recorded sample date, settle as decide_field says.
+    """
+    if decision != FINAL or content_age_days is None or not fetched_at:
+        return decision
+    try:
+        sampled = date.fromisoformat(str(fetched_at)[:10])
+    except ValueError:
+        return decision
+    age_then = content_age_days - (date.fromisoformat(today) - sampled).days
+    if age_then < threshold_days:
+        return FETCH_NOW
+    return decision
+
+
 def apply_running_show(decision: str, running: bool, next_retry: str | None) -> str:
     """Make a running show's undated field due.
 
-    Composed after decide_field and apply_fallback_recheck, which stay as
-    they are. A show sampled past its schedule while it had no settle date
+    Composed after decide_field, apply_settle_capture and
+    apply_fallback_recheck, which stay as they are. A show sampled past its schedule while it had no settle date
     has no next_retry, so decide_field never makes it due again; once the
     show is known to be still airing (young by its newest episode), it is.
     """
