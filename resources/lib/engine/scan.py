@@ -2381,8 +2381,9 @@ def run_scan(
             )
 
         # A local art file that no longer exists is fair game like a broken
-        # link; one whose share does not answer waits, untouched and
-        # unsampled. A FINAL field gets one refill for a missing file, like
+        # link; one due now whose share does not answer waits, untouched
+        # and unsampled (a field not due has nothing to wait for and goes
+        # through the art gate like any other). A FINAL field gets one refill for a missing file, like
         # a blanked one; a refill that found nothing recorded the dead path
         # as written, so that field is not checked (or fetched) again.
         art_check = [
@@ -2401,7 +2402,7 @@ def run_scan(
                 decisions[f] = FETCH_NOW
                 refills.add(f)
         for f in sorted(unreachable):
-            if decisions[f] != FINAL:
+            if decisions[f] == FETCH_NOW:
                 del decisions[f]
                 stats["transient"] += 1
                 _art_reason(tracker, media_type.name, identity, f, fs_map, REASON_UNCHECKED)

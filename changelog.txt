@@ -41,6 +41,9 @@ Improvements:
     reloads under the new key.
 
 Bug Fixes:
+  - An unreachable share no longer marks a local art field that was
+    not due as "could not be checked" nor counts it in Update now's
+    transient result.
   - A field last sampled while its content was young is sampled once
     more after the content reaches the stability age
     (stale_threshold_days, 365 by default), as the Settings and Scans

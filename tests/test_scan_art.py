@@ -1873,6 +1873,28 @@ def test_unreachable_local_art_is_transient(
 
 @patch("resources.lib.data.kodi.update_item", return_value=True)
 @patch("resources.lib.providers.tmdb.fetch_movie")
+def test_unreachable_art_on_a_field_not_due_is_no_transient(
+        mock_movie, mock_update, tmp_path, kodi_stubs):
+    item = _movie("", recent=True)
+    mock_movie.side_effect = _movie_fetch([])
+    tracker = _make_tracker(tmp_path)
+    libs = _libs(frozenset({"poster"}), _DUTCH)
+    _scan_movies(tracker, libs, [item])           # sampled once, next check in a week
+    item["poster"] = LOCAL_POSTER
+    tracker.start_new_cycle()
+    with patch(_LOCAL_STATE, return_value=UNREACHABLE):
+        stats = _scan_movies(tracker, libs, [item])
+    poster = _fs(tracker, MOVIE, item)["poster"]
+    tracker.close()
+
+    assert stats["transient"] == 0
+    assert poster["last_reason"] == REASON_LOCAL_ART
+    assert poster["fetch_count"] == 1
+    assert mock_movie.call_count == 1
+
+
+@patch("resources.lib.data.kodi.update_item", return_value=True)
+@patch("resources.lib.providers.tmdb.fetch_movie")
 def test_unreachable_final_art_is_left_alone(mock_movie, mock_update, tmp_path, kodi_stubs):
     item = _movie("", recent=False)
     item["premiered"] = "2000-01-01"
