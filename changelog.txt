@@ -47,6 +47,9 @@ Improvements:
     movie Kodi re-added after the user's move was locked says "Left in the
     set X: MetaMender no longer moves this movie" instead of "you moved it
     there".
+  - Update now on a duplicate movie set names the set it refreshed (the
+    one MetaMender manages) in its notification, as "Updated: Heat
+    Collection", instead of naming the duplicate it merged away.
 
 Bug Fixes:
   - A set named after its set information folder is now marked as a

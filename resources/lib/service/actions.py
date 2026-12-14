@@ -370,4 +370,10 @@ def _update_set(tracker: TrackerDB, setid: int) -> None:
                  reason=after.reason)
         return True
 
-    _report(tracker, SET, plan.title or str(setid), stats, settings, left_alone)
+    title = plan.title or str(setid)
+    if plan.reason == LEFT_DUPLICATE and plan.managed_setid is not None:
+        # The pass merged the duplicate into the managed set and refreshed
+        # that one; the duplicate's own name would say nothing was done to it.
+        managed = get_item_by_id(SET, plan.managed_setid)
+        title = str((managed or {}).get("title") or title)
+    _report(tracker, SET, title, stats, settings, left_alone)
