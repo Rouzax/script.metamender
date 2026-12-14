@@ -1,5 +1,8 @@
 """NFO detection following Kodi's CVideoTagLoaderNFO::FindNFO."""
+from __future__ import annotations
+
 import os
+from unittest.mock import MagicMock
 from urllib.parse import quote
 
 import pytest
@@ -212,6 +215,34 @@ def test_media_gone_when_parent_lists_others(vfs, tmp_path):
     vfs("Movies", "Other.mkv")
     missing = str(tmp_path / "Movies" / "Film.mkv")
     assert nfo.media_gone(missing) is True
+
+
+def test_media_gone_reads_a_folder_once_per_scan(vfs, kodi_stubs, tmp_path):
+    vfs("Movies", "Other.mkv")
+    verdicts: dict[tuple[str, str], bool] = {}
+    first = str(tmp_path / "Movies" / "Film.mkv")
+    second = str(tmp_path / "Movies" / "Sequel.mkv")
+    assert nfo.media_gone(first, verdicts=verdicts) is True
+    assert nfo.media_gone(second, verdicts=verdicts) is True
+    assert kodi_stubs["xbmcvfs"].listdir.call_count == 1
+    # The media's own existence is always asked: a file back in place is
+    # not gone, whatever its folder's verdict.
+    back = vfs("Movies", "Film.mkv")
+    assert nfo.media_gone(back, verdicts=verdicts) is False
+
+
+def test_media_gone_remembers_a_failed_folder_check(vfs, kodi_stubs, tmp_path, monkeypatch):
+    vfs("Movies", "Other.mkv")
+    vfs_stub = kodi_stubs["xbmcvfs"]
+    vfs_stub.listdir.side_effect = OSError("dropped")
+    log = MagicMock()
+    monkeypatch.setattr(nfo, "log", log)
+    verdicts: dict[tuple[str, str], bool] = {}
+    for name in ("Film.mkv", "Sequel.mkv"):
+        assert nfo.media_gone(str(tmp_path / "Movies" / name), verdicts=verdicts) is False
+    assert vfs_stub.listdir.call_count == 1
+    assert [c.kwargs["event"] for c in log.exception.call_args_list] == [
+        "nfo.gone_check_failed"]
 
 
 def test_media_gone_for_show_folder_with_trailing_separator(vfs, tmp_path):

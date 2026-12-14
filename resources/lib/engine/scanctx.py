@@ -289,6 +289,10 @@ class _ScanCtx:
     # listed once per set pass; root "" when unset, unreadable, or not a set
     # pass. Its answers are this pass's: a new ctx lists the folder again.
     set_folders: SetFolders = field(default_factory=lambda: SetFolders(""))
+    # nfo.media_gone's folder verdicts, keyed on (media folder, library
+    # root): one climb and listing per deleted folder or dropped share per
+    # pass. Never carried to another pass, where the folder may be back.
+    gone_folders: dict[tuple[str, str], bool] = field(default_factory=dict)
     # Show Kodi id -> its ShowContext (engine/showkeys.py) on season and
     # episode passes; a holder's show is added when first met.
     show_contexts: dict[int, ShowContext] = field(default_factory=dict)

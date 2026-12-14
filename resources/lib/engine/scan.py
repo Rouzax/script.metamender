@@ -2426,7 +2426,8 @@ def run_scan(
             state = item_nfo_state(media_type, item)
             if (state == UNREACHABLE and media_type is not SET
                     and media_gone(item.get("file", ""),
-                                   root=libraries.root_for(item.get("file", "")))):
+                                   root=libraries.root_for(item.get("file", "")),
+                                   verdicts=ctx.gone_folders)):
                 # The parent folder lists other entries, so this item was
                 # deleted or moved, not stranded behind an offline share.
                 log.debug(

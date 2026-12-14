@@ -116,6 +116,10 @@ Performance:
     (data/setfolder.SetFolders). A name the listing holds only in another
     case is still asked about once, so a case-insensitive share (SMB,
     Windows) finds the same folders as before.
+  - A scan checks a deleted media folder once: the other missing items
+    of the same folder reuse its verdict (gone, or unreachable after a
+    VFS error) for the rest of the pass instead of climbing and listing
+    the folders above them again. Each item's own file is still checked.
 
 Internal:
   - Episode identity is "<show key>/SxxEyy", where the show key is the
