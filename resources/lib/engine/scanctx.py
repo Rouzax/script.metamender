@@ -293,6 +293,10 @@ class _ScanCtx:
     # root): one climb and listing per deleted folder or dropped share per
     # pass. Never carried to another pass, where the folder may be back.
     gone_folders: dict[tuple[str, str], bool] = field(default_factory=dict)
+    # Folders in which a local art file was found missing this pass: the
+    # rest of their local art is checked at once, past its recent check, so
+    # a bulk deletion is seen in one scan. Never carried to another pass.
+    missing_art_folders: set[str] = field(default_factory=set)
     # Show Kodi id -> its ShowContext (engine/showkeys.py) on season and
     # episode passes; a holder's show is added when first met.
     show_contexts: dict[int, ShowContext] = field(default_factory=dict)

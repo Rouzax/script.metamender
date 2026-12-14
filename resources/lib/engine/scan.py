@@ -123,7 +123,7 @@ from resources.lib.data.libraries import (
 )
 from resources.lib.data.localart import EXISTS, MISSING, local_art_state
 from resources.lib.data.media_types import EPISODE, SEASON, SET, TVSHOW, MediaType
-from resources.lib.data.nfo import NFO, UNREACHABLE, media_gone, nfo_state
+from resources.lib.data.nfo import NFO, UNREACHABLE, _split, media_gone, nfo_state
 from resources.lib.data.presets import load_preset
 from resources.lib.data.setfolder import SetFolders
 from resources.lib.data.sources import kodi_ui_language
@@ -1050,14 +1050,18 @@ def _check_local_art(
     fields: list[str],
     check_now: bool,
     today: str,
+    missing_folders: set[str],
 ) -> tuple[set[str], set[str]]:
     """Check the local art files of ``fields`` (the ticked, unlocked ones)
     and return (missing, unreachable).
 
     A file found to exist is checked again LOCAL_ART_RECHECK_DAYS later under
-    the same path; ``check_now`` (Update now, a manual scan) ignores that.
-    Missing and unreachable answers are not remembered, so they are asked
-    again next scan. Web links are never checked. None of this touches a
+    the same path; ``check_now`` (Update now, a manual scan) ignores that,
+    as does a file in one of ``missing_folders`` (the pass's folders in
+    which a file was found missing, added to here): files deleted in bulk
+    are all seen in one scan instead of over a week. Missing and
+    unreachable answers are not remembered, so they are asked again next
+    scan. Web links are never checked. None of this touches a
     field's clock: a file on disk is not a provider answer.
 
     A set has no video of its own (its ``file`` only stands for its library),
@@ -1072,7 +1076,8 @@ def _check_local_art(
         if classify(path) != LOCAL:
             continue
         path_fp = fingerprint(current)
-        if not check_now and _checked_recently(
+        folder = _split(path)[0]
+        if not check_now and folder not in missing_folders and _checked_recently(
                 tracker.get_art_check(media_type, identity, f), path_fp, today):
             continue
         state = local_art_state(path, media_path)
@@ -1082,6 +1087,7 @@ def _check_local_art(
             tracker.set_art_check(media_type, identity, f, path_fp, today)
         elif state == MISSING:
             missing.add(f)
+            missing_folders.add(folder)
         else:
             unreachable.add(f)
     return missing, unreachable
@@ -2400,6 +2406,7 @@ def run_scan(
         missing, unreachable = _check_local_art(
             tracker, media_type.name, identity, item, art_check,
             reset or bool(settings.get("check_local_art_now")), today,
+            ctx.missing_art_folders,
         )
         for f in sorted(missing):
             if decisions[f] == FINAL:

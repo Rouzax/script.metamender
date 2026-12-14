@@ -213,7 +213,8 @@ You deleted local art files so MetaMender would fill the art, but Kodi still
 shows no image.
 
 - **It has not been checked yet.** Background scans check whether local art
-  files still exist once a week. Open MetaMender from **Add-ons > Program
+  files still exist once a week (a missing file makes them check the rest of
+  its folder at once). Open MetaMender from **Add-ons > Program
   add-ons > MetaMender** to run a manual scan, which checks them all at
   once, or use **Update now** on the item.
 - **Its tick is off for the library.** Only ticked art types are checked:

@@ -423,6 +423,9 @@ To fill the art straight away, delete the files and then open MetaMender
 from **Add-ons > Program add-ons > MetaMender** to run a manual scan.
 Otherwise the background scans find the deleted files within about a week:
 they check whether a local art file still exists once a week, not at every
+scan. As soon as a scan finds one file missing, it checks the other local
+art files in the same folder straight away, so files deleted together, such
+as all the episode thumbs of a season folder, are usually all filled in one
 scan. **Update now** on a movie, movie set, show, season or episode also
 checks its files straight away.
 

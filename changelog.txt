@@ -50,6 +50,11 @@ Improvements:
   - Update now on a duplicate movie set names the set it refreshed (the
     one MetaMender manages) in its notification, as "Updated: Heat
     Collection", instead of naming the duplicate it merged away.
+  - When a scan finds a local art file missing, it checks the other local
+    art files in that folder in the same scan instead of waiting out
+    their weekly check, so art deleted in bulk (all of a show's episode
+    thumbs, say) is filled in one background scan instead of over a
+    week. A folder the share did not answer for keeps the weekly check.
 
 Bug Fixes:
   - A set named after its set information folder is now marked as a
