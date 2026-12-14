@@ -5,8 +5,8 @@
 #
 # uv leaves out every version published after <cutoff>. Choose it so nothing in
 # the lock is less than 48 hours old, freshly published versions being where
-# compromised releases surface; 2026-11-09T17:00:00Z for zensical 0.0.71.
+# compromised releases surface; 2026-12-03T00:00:00Z for zensical 0.1.5.
 #
 # CI installs from requirements-docs.lock with --require-hashes. Neither file
 # ships in the add-on zip.
-zensical==0.0.71
+zensical==0.1.5
