@@ -125,7 +125,7 @@ from resources.lib.data.localart import EXISTS, MISSING, local_art_state
 from resources.lib.data.media_types import EPISODE, SEASON, SET, TVSHOW, MediaType
 from resources.lib.data.nfo import NFO, UNREACHABLE, media_gone, nfo_state
 from resources.lib.data.presets import load_preset
-from resources.lib.data.setfolder import folder_for
+from resources.lib.data.setfolder import SetFolders
 from resources.lib.data.sources import kodi_ui_language
 from resources.lib.data.tracker import (
     REASON_CHANGED_OUTSIDE,
@@ -836,7 +836,7 @@ def _gate_art(
     decisions: dict[str, str],
     missing: set[str],
     keep: dict[str, dict[str, Any]],
-    set_folder: str = "",
+    set_folders: SetFolders,
 ) -> None:
     """Take the art fields MetaMender may not touch out of ``decisions``
     (artpick.slot_verdict) before anything is fetched, and record why. A field in
@@ -857,7 +857,7 @@ def _gate_art(
     if not gated and not name:
         return
     if name:
-        _gate_set_name(tracker, identity, item, fs_map, decisions, keep, set_folder)
+        _gate_set_name(tracker, identity, item, fs_map, decisions, keep, set_folders)
     for f in gated:
         current = kodi_form(item.get(f) or "")
         current_fp = fingerprint(current)
@@ -888,7 +888,7 @@ def _gate_set_name(
     fs_map: dict[str, dict[str, Any]],
     decisions: dict[str, str],
     keep: dict[str, dict[str, Any]],
-    set_folder: str = "",
+    set_folders: SetFolders,
 ) -> None:
     """_gate_art's rule for a movie set's name: a name changed outside
     MetaMender since its first look is the user's, locked for good. A name
@@ -902,7 +902,7 @@ def _gate_set_name(
         tracker.add_set_names(identity, [current])
     written_fp = written_fp_for(keep.get("title") or {}, fs_map.get("title") or {})
     if name_gate(current_fp, first_fp, written_fp) is None:
-        if current and folder_for(set_folder, [current]) == current:
+        if current and set_folders.first([current]) == current:
             del decisions["title"]
             _art_reason(tracker, SET.name, identity, "title", fs_map, REASON_SET_FOLDER)
             log.debug("Set name left as it is", event="scan.art_gated",
@@ -2022,7 +2022,7 @@ def run_scan(
         fanart_client_key=str(settings.get("fanart_client_key") or ""),
         fanart_cache={} if fanart_cache is None else fanart_cache,
         show_cache={} if show_cache is None else show_cache,
-        set_folder=kodi.movie_set_folder() if media_type is SET else "",
+        set_folders=SetFolders(kodi.movie_set_folder() if media_type is SET else ""),
         show_contexts=show_contexts,
     )
     if items is None and media_type is SEASON:
@@ -2412,7 +2412,7 @@ def run_scan(
                 _art_reason(tracker, media_type.name, identity, f, fs_map, REASON_UNCHECKED)
 
         _gate_art(tracker, media_type.name, identity, item, fs_map, decisions, missing,
-                  keep, ctx.set_folder)
+                  keep, ctx.set_folders)
         _drop_protected_art(tracker, media_type.name, identity, item, fs_map, decisions,
                             fill_only, REASON_FILL_ONLY, missing, keep)
         due = any(d == FETCH_NOW for d in decisions.values())

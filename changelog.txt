@@ -111,6 +111,11 @@ Performance:
     extra 0 to 29 days fixed by its TMDB id, so the movies of one big
     first scan are no longer all asked again in one scan half a year
     later.
+  - The movie set information folder is listed once per set pass
+    instead of asking the share about each set's folder name on its own
+    (data/setfolder.SetFolders). A name the listing holds only in another
+    case is still asked about once, so a case-insensitive share (SMB,
+    Windows) finds the same folders as before.
 
 Internal:
   - Episode identity is "<show key>/SxxEyy", where the show key is the

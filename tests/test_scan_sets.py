@@ -346,6 +346,7 @@ def test_set_renamed_when_no_folder_applies(
         tmp_path, kodi_stubs, fake, tmdb_api, monkeypatch, folder_state):
     if folder_state == "error":
         _folders(tmp_path, monkeypatch, kodi_stubs, fake, EN_NAME)
+        kodi_stubs["xbmcvfs"].listdir = MagicMock(side_effect=OSError("down"))
         kodi_stubs["xbmcvfs"].exists = MagicMock(side_effect=OSError("down"))
     _one_set(fake)
     tracker = _make_tracker(tmp_path)
@@ -960,6 +961,25 @@ def test_created_set_takes_the_name_of_its_set_information_folder(
     tracker = _make_tracker(tmp_path)
     _scan(tracker, _library())
     assert _movie_moves(fake) == [(1, EN_NAME)]
+    tracker.close()
+
+
+def test_set_information_folder_listed_once_per_pass(
+        tmp_path, kodi_stubs, fake, tmdb_api, monkeypatch):
+    _folders(tmp_path, monkeypatch, kodi_stubs, fake, EN_NAME)
+    _one_set(fake)
+    fake.add_movie(3, 0, "211672")
+    tracker = _make_tracker(tmp_path)
+    _scan(tracker, _library())
+    # The folder keeps the set's name, and the movie in no set joins it.
+    assert "title" not in _set_write(fake)
+    assert _movie_moves(fake) == [(3, EN_NAME)]
+    vfs = kodi_stubs["xbmcvfs"]
+    listings = [c for c in vfs.listdir.call_args_list
+                if str(c.args[0]).startswith(fake.set_folder)]
+    assert len(listings) == 1
+    assert not [c for c in vfs.exists.call_args_list
+                if str(c.args[0]).startswith(fake.set_folder)]
     tracker.close()
 
 

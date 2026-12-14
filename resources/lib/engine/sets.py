@@ -47,7 +47,6 @@ from resources.lib.data.identity import compute_identity
 from resources.lib.data.libraries import Library, LibraryConfig
 from resources.lib.data.media_types import MOVIE, SET
 from resources.lib.data.nfo import NFO, NO_NFO, UNREACHABLE, nfo_state
-from resources.lib.data.setfolder import folder_for
 from resources.lib.engine.art import ENGLISH
 from resources.lib.engine.chain import TRANSIENT
 from resources.lib.engine.scanctx import _call_provider, _ScanCtx, extract_ids
@@ -801,9 +800,9 @@ def _new_set_name(
                   event="sets.join_skipped", movie=join.title, collection_id=cid,
                   reason="no_name")
         return None
-    if ctx.set_folder:
+    if ctx.set_folders.root:
         others = [text for text in dict.fromkeys(tmdb_names.values()) if text != picked]
-        return folder_for(ctx.set_folder, [picked] + others) or picked
+        return ctx.set_folders.first([picked] + others) or picked
     return picked
 
 
