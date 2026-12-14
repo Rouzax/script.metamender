@@ -53,6 +53,10 @@ def _fetch(media_type: Any, ids: PickIds, field: str = "poster", **kwargs: Any) 
 
 
 _MOVIE_IDS = PickIds(tmdb="603", imdb="tt0133093", tvdb=None, season=None)
+# The fakes block for a minute and the deadlines are a minute long, so a fetch
+# that waited would take a minute; 10 seconds leaves room for a busy machine
+# starting the worker threads without letting a real wait pass.
+_WELL_BEFORE_THE_WAIT = 10
 
 
 def _raise(exc: Exception) -> Any:
@@ -134,7 +138,7 @@ def test_slow_site_is_down_other_listed() -> None:
 
     def slow(*_args: Any, **_kwargs: Any) -> Any:
         entered["fanart"].set()
-        release.wait(timeout=2)
+        release.wait(timeout=60)
         return {"poster": [_FANART_POSTER]}
 
     # The patches stay until every fake has been entered and released, so
@@ -152,7 +156,7 @@ def test_slow_site_is_down_other_listed() -> None:
     assert result.tmdb.status == SITE_OK
     assert result.fanart.status == SITE_DOWN
     assert result.cancelled is False
-    assert elapsed < 1
+    assert elapsed < _WELL_BEFORE_THE_WAIT
 
 
 def test_cancel_ends_the_wait() -> None:
@@ -163,7 +167,7 @@ def test_cancel_ends_the_wait() -> None:
     def blocking(index: int) -> Any:
         def fake(*_args: Any, **_kwargs: Any) -> Any:
             entered[index].set()
-            release.wait(timeout=2)
+            release.wait(timeout=60)
             return None
         return fake
 
@@ -176,14 +180,14 @@ def test_cancel_ends_the_wait() -> None:
         fanart.fetch_movie_art.side_effect = blocking(1)
         try:
             started = time.monotonic()
-            result = _fetch(MOVIE, _MOVIE_IDS, should_stop=should_stop, deadline=5)
+            result = _fetch(MOVIE, _MOVIE_IDS, should_stop=should_stop, deadline=60)
             elapsed = time.monotonic() - started
         finally:
             release.set()
             assert all(event.wait(2) for event in entered)
     assert result.cancelled is True
     assert (result.tmdb.status, result.fanart.status) == (SITE_DOWN, SITE_DOWN)
-    assert elapsed < 1
+    assert elapsed < _WELL_BEFORE_THE_WAIT
 
 
 def test_unreadable_record_is_down_at_once() -> None:
@@ -192,10 +196,10 @@ def test_unreadable_record_is_down_at_once() -> None:
         tmdb.fetch_movie.return_value = ["not", "a", "record"]
         fanart.fetch_movie_art.return_value = "not an answer"
         started = time.monotonic()
-        result = _fetch(MOVIE, _MOVIE_IDS, deadline=5)
+        result = _fetch(MOVIE, _MOVIE_IDS, deadline=60)
         elapsed = time.monotonic() - started
     assert (result.tmdb.status, result.fanart.status) == (SITE_DOWN, SITE_DOWN)
-    assert elapsed < 1
+    assert elapsed < _WELL_BEFORE_THE_WAIT
     assert [call.kwargs.get("event") for call in log.exception.call_args_list] == [
         "artpick.fetch_error", "artpick.fetch_error"]
 
