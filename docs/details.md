@@ -237,9 +237,9 @@ When MetaMender moved a movie out of a duplicate set (see
 so: "Moved by MetaMender from the set *old name* on *date*", or, once you have
 put the movie in another set yourself, "Left in the set *name*: you moved it
 there". MetaMender then never moves it again. When Kodi has re-added the
-movie since (a library refresh does that) after you had put it in a set
-yourself, the entry says "Left in the set *name*: MetaMender no longer moves
-this movie". For a movie MetaMender added to
+movie since (a library refresh does that), after you had taken it out of the
+set MetaMender put it in, the entry names the set Kodi left it in: "Left in
+the set *name*: MetaMender no longer moves this movie". For a movie MetaMender added to
 its collection's set while it was in no set (see
 [Movies in no set](libraries.md#movies-in-no-set)), the entry says "Added to
 this set by MetaMender on *date*"; once you take it out of the set, the line
@@ -361,7 +361,7 @@ can still unlock it). Nothing in the set changes.
 | Left alone: none of its movies is in an included library | Every movie of the set is in a library or folder you left out, or in none. |
 | Left alone: Movie sets is not ticked for *library* | The set follows that library, and **Movie sets** is off there. |
 | Left alone: TMDB has no collection for its movies | None of its movies belongs to a TMDB collection, as far as MetaMender knows. |
-| Left alone for now: MetaMender has not yet asked TMDB about all of its movies | The set has a movie MetaMender has not asked TMDB about yet, so it cannot say which collection the set follows. The next scan or **Update now** asks; the line then changes to the real reason or the set is managed. It replaces the two TMDB lines below (no collection, no collection holds more than half) while a question is open. |
+| Left alone for now: MetaMender has not yet asked TMDB about all of its movies | The set has a movie MetaMender has not asked TMDB about yet, so it cannot say which collection the set follows. The next scan or **Update now** asks; the line then changes to the real reason or the set is managed. It is shown instead of "TMDB has no collection" and "no collection holds more than half" while a question is open. |
 | Left alone: no TMDB collection holds more than half of its movies | The movies come from several collections, as in a set you made by hand. |
 | Merged into *set*: Kodi removes this set at its next library clean | A duplicate of the set MetaMender manages: its movies are moved into *set*. Kodi deletes the empty set when you clean the library. A duplicate whose movies all stay (you put them there, or their library does not have **Movie sets** ticked) shows "Left alone" instead. |
 | Left alone: the set *set* already follows this TMDB collection | The set has a name of its own (such as "Favourites"), shares a collection with *set*, and holds a movie of another collection or one whose collection MetaMender does not know. MetaMender moves nothing into or out of it. |
