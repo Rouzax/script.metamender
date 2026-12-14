@@ -403,6 +403,14 @@ def _plan(values, item, nfo_managed=False, fs_map=None):
 
 
 class TestPlanWrites:
+    def test_written_fps_make_an_nfo_field_writable(self):
+        out = _plan_writes({"plot": "B"}, {"plot": "A"}, True, {}, "id",
+                           written_fps={"plot": fingerprint("A")})
+        assert out == ({"plot": "B"}, set())
+
+    def test_nfo_field_without_written_fps_stays_protected(self):
+        assert _plan_writes({"plot": "B"}, {"plot": "A"}, True, {}, "id") == ({}, set())
+
     def test_episode_title_replaces_placeholder(self):
         to_write, _ = _plan({"title": "Real Title"}, {"title": "Episode 1"})
         assert to_write["title"] == "Real Title"
@@ -4060,6 +4068,40 @@ class TestNfoProtection:
         assert fs["plot"]["written_value"] == fingerprint("A plot")
         assert fs["tagline"]["written_value"] is None
 
+    @patch("resources.lib.engine.scan.nfo_state", return_value=NFO)
+    @patch("resources.lib.data.kodi.update_item", return_value=True)
+    @patch("resources.lib.providers.tmdb.fetch_movie")
+    def test_nfo_own_plot_refreshed_after_reset_tracker(
+            self, mock_fetch, mock_update, _mock_nfo, tmp_path, kodi_stubs):
+        mock_fetch.return_value = _tmdb_movie_response(plot="Een mooie film")
+        tracker = _make_tracker(tmp_path)
+        run_scan(MOVIE, tracker, _libs(frozenset({"plot"})), "k", _make_settings(),
+                 items=[_make_movie_item(plot="")])
+        mock_update.reset_mock()
+        tracker.clear_field_status()
+        tracker.start_new_cycle()
+        mock_fetch.return_value = _tmdb_movie_response(plot="Een betere film")
+        run_scan(MOVIE, tracker, _libs(frozenset({"plot"})), "k", _make_settings(),
+                 items=[_make_movie_item(plot="Een mooie film")])
+        tracker.close()
+        assert _written(mock_update, "plot") == "Een betere film"
+
+    @patch("resources.lib.engine.scan.nfo_state", return_value=NFO)
+    @patch("resources.lib.data.kodi.update_item", return_value=True)
+    @patch("resources.lib.providers.tmdb.fetch_movie")
+    def test_nfo_plot_never_written_stays_protected_after_reset_tracker(
+            self, mock_fetch, mock_update, _mock_nfo, tmp_path, kodi_stubs):
+        mock_fetch.return_value = _tmdb_movie_response(plot="Een mooie film")
+        tracker = _make_tracker(tmp_path)
+        run_scan(MOVIE, tracker, _libs(frozenset({"plot"})), "k", _make_settings(),
+                 items=[_make_movie_item(plot="Uit de NFO")])
+        tracker.clear_field_status()
+        tracker.start_new_cycle()
+        run_scan(MOVIE, tracker, _libs(frozenset({"plot"})), "k", _make_settings(),
+                 items=[_make_movie_item(plot="Uit de NFO")])
+        tracker.close()
+        assert _written(mock_update, "plot") is None
+
 
 class TestSourceFromWrittenValue:
     @patch("resources.lib.data.kodi.update_item", return_value=True)
@@ -7012,6 +7054,21 @@ class TestCertificationReviewFixes:
         tracker.close()
         assert _written(upd, "mpaa") is None and calls == [] and gate.requests == 0
         assert (row["fetch_count"], row["from_fallback"]) == (1, 0)  # answered, final
+
+    def test_nfo_own_certification_replaced_after_reset_tracker(self, tmp_path, kodi_stubs,
+                                                                monkeypatch):
+        from resources.lib.engine.scan import kodi_form
+
+        self._helper._fake_sites(monkeypatch)
+        item = _make_movie_item()
+        item["mpaa"] = "Rated PG-13"
+        tracker = _make_tracker(tmp_path)
+        tracker.set_written_fp("movie", compute_identity(item, MOVIE), "mpaa",
+                               fingerprint(kodi_form("Rated PG-13")))
+        tracker.commit()
+        upd, _s, _g = self._helper._scan(tracker, item, {"NL": "12"}, nfo=True)
+        tracker.close()
+        assert _written(upd, "mpaa") == "NL:12"
 
     def test_nfo_blank_certification_is_filled(self, tmp_path, kodi_stubs, monkeypatch):
         self._helper._fake_sites(monkeypatch)

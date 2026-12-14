@@ -135,5 +135,5 @@ def test_scan_keeps_a_compact_au_rating_in_the_official_spelling():
     primary = SimpleNamespace(tmdb={"certifications": {"GB": "18"}})
     answer, value = scan._resolve_cert(
         cfg, {"mpaa": "AU:MA15+", "title": "Heat"}, "tmdb:949", primary,  # type: ignore[arg-type]
-        SimpleNamespace(imdb=None), {}, "movie", True, False, False)  # type: ignore[arg-type]
+        SimpleNamespace(imdb=None), {}, {}, "movie", True, False, False)  # type: ignore[arg-type]
     assert (answer.kind, answer.rating, value) == ("real", "MA 15+", "AU:MA 15+")

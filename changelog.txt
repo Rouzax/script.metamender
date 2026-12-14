@@ -55,6 +55,9 @@ Bug Fixes:
     field that settled this way is sampled once at the first scans after
     the upgrade, one lookup per item; content first sampled when already
     old is unchanged.
+  - On an item with an NFO file, text and age ratings MetaMender wrote
+    are refreshed again after Reset tracker, as art already was
+    (field_keep's written_fp now backs every non-rating field).
 
 Internal:
   - Episode identity is "<show key>/SxxEyy", where the show key is the

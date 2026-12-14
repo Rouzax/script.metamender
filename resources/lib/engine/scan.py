@@ -521,7 +521,7 @@ def _plan_writes(
     fs_map: dict[str, dict[str, Any]],
     identity: str,
     fill_only: frozenset[str] = frozenset(),
-    art_fps: dict[str, str] | None = None,
+    written_fps: dict[str, str] | None = None,
     missing: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, Any], set[str]]:
     """Split extracted values into (fields to write, fields Kodi already holds).
@@ -530,10 +530,10 @@ def _plan_writes(
     a differing value overwrites the current one, an identical value is never
     rewritten. On an NFO-managed item, and for a field in ``fill_only``,
     may_write decides with the field's stored provenance; a field it forbids
-    is in neither result, so it gets no write and no source. ``art_fps``
-    holds field_keep's written_fp of the art fields, which outlives Reset
-    tracker: _gate_art and _drop_protected_art already let such a field
-    through as MetaMender's own, so it must be writable here too. An art
+    is in neither result, so it gets no write and no source. ``written_fps``
+    holds field_keep's written_fp of every non-rating field that has one,
+    which outlives Reset tracker: a field whose current value still matches
+    it is MetaMender's own, so it stays writable on an NFO item. An art
     field in ``missing`` holds a local file that no longer exists, which
     may_write takes as blank.
     """
@@ -545,7 +545,7 @@ def _plan_writes(
             held.add(f)
             continue
         protected = nfo_managed or f in fill_only
-        written = (art_fps or {}).get(f) or fs_map.get(f, {}).get("written_value")
+        written = (written_fps or {}).get(f) or fs_map.get(f, {}).get("written_value")
         if not may_write(protected, "" if f in missing else current, written):
             log.debug(
                 "Field protected, value left as it is",
@@ -1225,6 +1225,7 @@ def _resolve_cert(
     primary: _Primary,
     ids: _Ids,
     fs: dict[str, Any],
+    keep_entry: dict[str, Any],
     media_type: str,
     due: bool,
     recheck: bool,
@@ -1242,7 +1243,7 @@ def _resolve_cert(
     """
     preset = cfg.preset
     current = str(item.get("mpaa") or "")
-    written = fs.get("written_value")
+    written = written_fp_for(keep_entry, fs)
     ours = written is not None and fingerprint(kodi_form(current)) == written
     placeholder = ours and fs.get("source") == "fallback"
     # A derived rating metamender wrote is in the configured system too, but
@@ -2556,6 +2557,7 @@ def run_scan(
         if "mpaa" in nonfinal and ctx.cert is not None:
             cert_answer, cert_value = _resolve_cert(
                 ctx.cert, item, identity, primary, ids, fs_map.get("mpaa", {}),
+                tracker.get_keep(media_type.name, identity).get("mpaa") or {},
                 media_type.name, decisions["mpaa"] == FETCH_NOW, "mpaa" in rechecks,
                 nfo_managed,
             )
@@ -2580,14 +2582,11 @@ def run_scan(
         for f in reopened:
             if f in answered and outcomes[f].value is None:
                 extracted[f] = ""
-        art_keep = (
-            tracker.get_keep(media_type.name, identity)
-            if ART_FIELDS & extracted.keys() else {}
-        )
+        keep = tracker.get_keep(media_type.name, identity) if extracted else {}
         fields_to_write, held = _plan_writes(
             extracted, item, nfo_managed, fs_map, identity, fill_only,
-            {f: k["written_fp"] for f, k in art_keep.items()
-             if f in ART_FIELDS and k.get("written_fp")},
+            {f: k["written_fp"] for f, k in keep.items()
+             if f not in RATING_FIELDS and k.get("written_fp")},
             frozenset(missing),
         )
         stats["protected"] += len(extracted) - len(fields_to_write) - len(held)
