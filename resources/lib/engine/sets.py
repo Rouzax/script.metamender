@@ -585,7 +585,10 @@ def _learn_names(
     """Record TMDB's names of every collection whose sets are all shared
     because none carries a known name (a collection's first scan with two
     or more Kodi sets). Without them the scraper's set could never be told
-    from the user's and nothing would be merged. Returns whether any names
+    from the user's and nothing would be merged. A collection with names
+    already on record is not asked again: no set carries one of them, so
+    its sets are the user's, and asking TMDB on every scan would not change
+    that. Returns whether any names
     were learned, so the caller plans again."""
     groups: dict[str, list[SetPlan]] = {}
     for plan in plans:
@@ -596,6 +599,8 @@ def _learn_names(
         if len(group) < 2 or any(p.reason != LEFT_SHARED for p in group):
             continue
         identity = _set_identity(cid)
+        if names.get(identity):
+            continue
         answer = _ask_tmdb(
             ctx, _collection_fetch(cid, ctx.tmdb_api_key), identity,
         )

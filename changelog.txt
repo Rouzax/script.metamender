@@ -102,6 +102,11 @@ Bug Fixes:
     Choose image also treat any entry state other than the item's own as
     one Kodi could not decide, instead of offering actions or failing.
 
+Performance:
+  - A collection whose Kodi sets are all named by the user is asked TMDB
+    for its names once: while those names are on record and no set
+    carries one, later scans no longer ask again.
+
 Internal:
   - Episode identity is "<show key>/SxxEyy", where the show key is the
     first present of tmdb:<id>, tvdb:<id>, imdb:<id>, tvmaze:<id>, else

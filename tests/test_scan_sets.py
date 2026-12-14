@@ -660,6 +660,24 @@ def test_user_named_set_with_another_collections_movie_is_never_merged(
     tracker.close()
 
 
+def test_names_of_user_named_sets_are_asked_for_once(tmp_path, kodi_stubs, fake, tmdb_api):
+    """Two user-named sets of one collection stay shared once TMDB's names
+    are on record: the next scan does not ask TMDB for them again."""
+    fake.add_set(1, "Favourites", "")
+    fake.add_movie(1, 1, "20352")
+    fake.add_movie(2, 1, "93456")
+    fake.add_set(2, "Minions", "")
+    fake.add_movie(3, 2, "211672")
+    tracker = _make_tracker(tmp_path)
+    _scan(tracker, _library())
+    assert tmdb_api["collection"].call_count == 1
+    _make_due(tracker)
+    _scan(tracker, _library())
+    assert tmdb_api["collection"].call_count == 1
+    assert _movie_moves(fake) == []
+    tracker.close()
+
+
 def _managed_then_unknown_named(fake: FakeKodi, tracker) -> None:
     """Scan the lone set (renamed to Dutch), then let Kodi's scraper file a
     new movie of the collection under a name TMDB no longer lists (htpc1:
