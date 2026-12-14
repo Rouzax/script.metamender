@@ -3556,23 +3556,59 @@ class TestShowWithCompleteIdsIsChecked:
         assert row["ids_checked"] is None
 
     @patch("resources.lib.data.kodi.update_item", return_value=True)
+    @patch("resources.lib.providers.tmdb.fetch_season")
     @patch("resources.lib.providers.tmdb.fetch_tvshow", return_value=None)
     def test_idless_episode_of_such_show_is_matched_by_number(
-        self, mock_tmdb, mock_update, tmp_path, kodi_stubs
+        self, mock_tmdb, mock_season, mock_update, tmp_path, kodi_stubs
     ):
         from resources.lib.engine.ids import _show_checked
         from resources.lib.engine.scanctx import _ScanCtx
 
-        item = _make_tvshow_item()
-        item["uniqueid"] = {"tmdb": "99999", "tvdb": "80767"}
+        item = _make_tvshow_item(tmdb_id="55555")
+        item["uniqueid"] = {"tmdb": "55555", "tvdb": "80767"}
         tracker = _make_tracker(tmp_path)
         self._scan_show(tracker, item)
         checked = tracker.get_checked_show_ids()
-        tracker.close()
 
         ctx = MagicMock(spec=_ScanCtx)
         ctx.checked_shows = checked
         assert _show_checked(ctx, {"tvshowid": 10})
+
+        ep = _make_episode_item(title="Pilot")
+        ep["uniqueid"] = {"tvmaze": "1"}
+        ep["firstaired"] = "2025-01-15"
+        mock_season.return_value = [_tmdb_episode_data(plot="Matched plot")]
+        tracker.start_new_cycle()
+        set_kodi_shows({10: "55555"})
+        with patch("resources.lib.data.kodi.get_all_items", return_value=[ep]):
+            run_scan(
+                EPISODE, tracker, _libs(frozenset({"plot"})),
+                "fake_key", _make_settings(),
+            )
+        row = tracker.get_item("episode", "tmdb:55555/S01E01")
+        tracker.close()
+        assert row["number_matched"] == 1
+
+    @pytest.mark.parametrize("failed, expected", [(True, None), (False, "2026-12-14")])
+    def test_failed_lookup_with_complete_ids_records_nothing(
+        self, failed, expected, tmp_path, kodi_stubs
+    ):
+        """No scan reaches a show with both ids and a failed lookup today;
+        this pins that the failure guard comes before the complete-ids rule."""
+        from resources.lib.engine.ids import _finish_lookups, _Ids
+        from resources.lib.engine.scanctx import _ScanCtx
+
+        tracker = _make_tracker(tmp_path)
+        tracker.upsert_item("tvshow", "tmdb:99999", kodi_id=10, tmdb_id="99999")
+        ctx = MagicMock(spec=_ScanCtx)
+        ctx.media_type = TVSHOW
+        ctx.tracker = tracker
+        ids = _Ids("99999", None, "80767", True)
+        ids.lookup_failed = failed
+        _finish_lookups(ctx, "tmdb:99999", ids, "2026-12-14")
+        row = tracker.get_item("tvshow", "tmdb:99999")
+        tracker.close()
+        assert row["ids_checked"] == expected
 
 
 class TestFoundEpisodeSeason:

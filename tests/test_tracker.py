@@ -1209,6 +1209,16 @@ def test_movie_collection_round_trip(tmp_path):
     db.close()
 
 
+def test_movie_collection_row_reads_null_columns_as_empty(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    db._conn.execute(
+        "INSERT INTO movie_collections (tmdb_id, collection_id, checked_on)"
+        " VALUES ('7', '', NULL)")
+    db._conn.commit()
+    assert db.get_movie_collection_row("7") == {"collection_id": "", "checked_on": ""}
+    db.close()
+
+
 def test_set_names_round_trip(tmp_path):
     db = TrackerDB(str(tmp_path / "backfill.db"))
     assert db.get_set_names("collection:86066") == frozenset()

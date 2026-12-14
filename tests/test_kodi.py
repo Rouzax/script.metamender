@@ -555,6 +555,10 @@ def test_movie_set_folder_empty_on_error_or_exception(kodi_stubs):
     assert movie_set_folder() == ""
     kodi_stubs["xbmc"].executeJSONRPC = MagicMock(side_effect=RuntimeError("down"))
     assert movie_set_folder() == ""
+    for value in (5, ""):
+        kodi_stubs["xbmc"].executeJSONRPC = _answers({"Settings.GetSettingValue": {
+            "result": {"value": value}}})
+        assert movie_set_folder() == ""
 
 
 def test_get_movie_setid(kodi_stubs):

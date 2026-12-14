@@ -568,6 +568,12 @@ def test_chosen_by_you_label():
                                     "Dutch") == "TMDB (chosen by you)"
 
 
+def test_details_source_of_new_art():
+    row = _art_rows({"keyart": "https://image.tmdb.org/t/p/original/k.jpg"},
+                    fs={"source": "tmdb:textless"}, media_type=MOVIE, field="keyart")
+    assert dict(row.lines)["From"] == "TMDB"
+
+
 def test_art_row_carries_image():
     row = _art_rows({"poster": _POSTER}, media_type=MOVIE, field="poster")
     assert row.image == _POSTER

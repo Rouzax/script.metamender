@@ -334,8 +334,23 @@ def test_tie_break_counts_seasons_in_the_batch():
 def test_tie_break_keeps_current_within_margin():
     batch = [[_f("o-5229a9b2a4a1e", "nl", 1)]]
     a, b = _f("a-5229a9c0a4a1e", "nl", 4), _f("b-7329a9b2a4a1e", "nl", 4)
-    assert pick_art("poster", [], lambda: [a, b], "fanart", "nl", None, b.url,
+    # Equal likes: the batch decides for a, unless b already holds the slot.
+    assert pick_art("poster", [], lambda: [b, a], "fanart", "nl", None, "",
+                    tie_break=season_tie_break(batch)).url == a.url
+    assert pick_art("poster", [], lambda: [b, a], "fanart", "nl", None, b.url,
                     tie_break=season_tie_break(batch)).url == b.url
+
+
+def test_season_tie_break_never_beats_more_likes():
+    # Two other seasons uploaded within the window of "together", listed first
+    # and the better match by batch, but "liked" has more likes.
+    batch = [[_f("o1-5229a9b2a4a1e", "nl", 1)], [_f("o2-5229a9b2a4a1e", "nl", 1)]]
+    together = _f("together-5229a9b2a4a1e", "nl", 4)
+    liked = _f("liked-9229a9b2a4a1e", "nl", 5)
+    tie = season_tie_break(batch)
+    assert tie(together) == 2 and tie(liked) == 0
+    assert pick_art("poster", [], lambda: [together, liked], "fanart", "nl", None, "",
+                    tie_break=tie).url == liked.url
 
 
 def test_drop_show_copies_by_tmdb_file():

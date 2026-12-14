@@ -278,6 +278,42 @@ def test_set_keeps_the_name_its_information_folder_has(
     tracker.close()
 
 
+def test_user_rename_to_a_folder_name_is_still_a_change_outside(
+        tmp_path, kodi_stubs, fake, tmdb_api, monkeypatch):
+    """The user's own rename is locked even when the new name is one an
+    information folder has."""
+    _folders(tmp_path, monkeypatch, kodi_stubs, fake, "Minions and Gru")
+    _one_set(fake)
+    tracker = _make_tracker(tmp_path)
+    _scan(tracker, _library())
+    assert fake.sets[1]["title"] == NL_NAME
+    fake.sets[1]["title"] = "Minions and Gru"
+    _make_due(tracker)
+    fake.update.reset_mock()
+    _scan(tracker, _library())
+    assert "title" not in _set_write(fake)
+    assert "title" in tracker.locked_fields("set", IDENTITY)
+    assert _fs(tracker)["title"]["last_reason"] == REASON_CHANGED_OUTSIDE
+    tracker.close()
+
+
+def test_set_is_renamed_once_its_information_folder_is_gone(
+        tmp_path, kodi_stubs, fake, tmdb_api, monkeypatch):
+    _folders(tmp_path, monkeypatch, kodi_stubs, fake, EN_NAME)
+    _one_set(fake)
+    tracker = _make_tracker(tmp_path)
+    _scan(tracker, _library())
+    assert fake.sets[1]["title"] == EN_NAME
+    assert _fs(tracker)["title"]["last_reason"] == REASON_SET_FOLDER
+    (tmp_path / "MovieSets" / EN_NAME).rmdir()
+    _make_due(tracker)
+    fake.update.reset_mock()
+    _scan(tracker, _library())
+    assert _set_write(fake)["title"] == NL_NAME
+    assert "title" not in tracker.locked_fields("set", IDENTITY)
+    tracker.close()
+
+
 def test_set_takes_the_tmdb_name_its_information_folder_has(
         tmp_path, kodi_stubs, fake, tmdb_api, monkeypatch):
     _folders(tmp_path, monkeypatch, kodi_stubs, fake, "Alien - Filmreihe")
@@ -927,6 +963,12 @@ def test_stop_during_joins_keeps_the_written_join_only(tmp_path, kodi_stubs, fak
     assert fake.movies[2]["setid"] == 0
     assert stats["stopped"] and stats["processed"] == 0
     assert stats["joined"] == 1
+    # The next scan finishes the joins into the one set.
+    _scan(tracker, _library())
+    assert _movie_moves(fake) == [(1, NL_NAME), (2, NL_NAME)]
+    assert fake.movies[2]["setid"] == 1
+    assert list(fake.sets) == [1]
+    assert tracker.get_set_move("tmdb:93456")["to_setid"] == 1
     tracker.close()
 
 
@@ -948,6 +990,10 @@ def test_stop_during_lookups_asks_no_further_and_joins_nothing(
     tmdb_api["collection"].assert_not_called()
     assert stats["stopped"] and stats["aborted"]
     assert stats["joined"] == 0 and stats["processed"] == 0
+    # The next scan asks only for the movie not yet answered, then joins both.
+    _scan(tracker, _library())
+    assert [c.args[0] for c in tmdb_api["member"].call_args_list] == ["20352", "93456"]
+    assert fake.movies[1]["setid"] == fake.movies[2]["setid"] == 1
     tracker.close()
 
 

@@ -9,6 +9,7 @@ import pytest
 from resources.lib.data.libraries import Library, LibraryConfig
 from resources.lib.data.media_types import EPISODE, MOVIE, SEASON, SET, TVSHOW
 from resources.lib.service import manual
+from tests.conftest import HomeWindow
 
 _LIBRARIES = LibraryConfig([
     Library(path="smb://nas/Movies/", label="Movies", included=True, language="en-US",
@@ -280,8 +281,7 @@ def test_manual_without_libraries_scans_nothing(monkeypatch, patched):
 def stop_window(monkeypatch: pytest.MonkeyPatch) -> Any:
     from resources.lib.constants import STOP_SCAN_PROPERTY  # noqa: F401
     from resources.lib.service import stopscan
-    from tests.test_stop_scan import _Window
-    win = _Window()
+    win = HomeWindow()
     monkeypatch.setattr(stopscan.xbmcgui, "Window", lambda _id: win)
     return win
 

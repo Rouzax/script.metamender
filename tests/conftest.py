@@ -258,3 +258,19 @@ def kodi_shows(monkeypatch: pytest.MonkeyPatch) -> KodiShows:
     monkeypatch.setattr(kodi, "get_show_ids", MagicMock(side_effect=KODI_SHOWS))
     monkeypatch.setattr(kodi, "newest_episode_dates", MagicMock(return_value={}))
     return KODI_SHOWS
+
+
+class HomeWindow:
+    """A xbmcgui.Window stand-in that only keeps string properties."""
+
+    def __init__(self) -> None:
+        self.props: dict[str, str] = {}
+
+    def getProperty(self, name: str) -> str:
+        return self.props.get(name, "")
+
+    def setProperty(self, name: str, value: str) -> None:
+        self.props[name] = value
+
+    def clearProperty(self, name: str) -> None:
+        self.props.pop(name, None)
