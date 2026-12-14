@@ -149,8 +149,9 @@ def classify(url: str) -> str:
         return LOCAL
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme in ("http", "https"):
-        # TheTVDB stores an empty banner link for episodes without an image.
-        if parsed.path.endswith("/"):
+        # TheTVDB stores an empty banner link for episodes without an image,
+        # with or without the trailing slash.
+        if not parsed.path or parsed.path.endswith("/"):
             return BROKEN
         host = (parsed.hostname or "").lower()
         if host == "image.tmdb.org":

@@ -64,6 +64,9 @@ Bug Fixes:
   - A provider answer whose body is JSON but not an object (a list or a
     bare value) counts as a transient failure, so the field is retried
     instead of being treated as having no data.
+  - A web image link with no path (such as http://thetvdb.com) counts as
+    a broken link, like one that ends in a slash, so it is replaced
+    instead of being kept as art.
 
 Internal:
   - Episode identity is "<show key>/SxxEyy", where the show key is the

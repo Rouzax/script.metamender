@@ -29,6 +29,8 @@ def test_unwrap_keeps_frame_grab():
 
 @pytest.mark.parametrize("url,kind", [
     ("", EMPTY), ("http://thetvdb.com/banners/", BROKEN),
+    ("http://thetvdb.com", BROKEN), ("https://image.tmdb.org", BROKEN),
+    ("http://thetvdb.com?id=1", BROKEN),
     ("https://image.tmdb.org/t/p/original/x.jpg", WEB_TMDB),
     ("https://assets.fanart.tv/fanart/movies/1/movieposter/x.jpg", WEB_FANART),
     ("https://example.org/x.jpg", WEB_OTHER),
