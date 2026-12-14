@@ -43,8 +43,8 @@ Improvements:
     alone: a set named after its movie set information folder shows the
     hint "set folder" on its Title; a set left alone because TMDB was not
     yet asked about all of its movies says "Left alone for now" instead of
-    "TMDB has no collection" (SetPlan.unasked, set by describe_set); and a
-    movie Kodi re-added after the user's move was locked says "Left in the
+    "TMDB has no collection" (or "no collection holds more than half of its
+    movies"); and a movie Kodi re-added after you moved it yourself says "Left in the
     set X: MetaMender no longer moves this movie" instead of "you moved it
     there".
   - Update now on a duplicate movie set names the set it refreshed (the

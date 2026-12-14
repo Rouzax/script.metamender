@@ -47,7 +47,7 @@ bottom left of the settings screen) to **Advanced**; they are marked
 ### Freshness
 
 **Staleness threshold (days)**
-:   From what age a movie or episode counts as settled. Content older than
+:   From what age an item counts as settled. Content older than
     this is checked once; newer content is checked again on the refresh
     schedule, and one last time when it reaches this age. A TV show's age
     counts from its newest episode in your library. Default: 365.

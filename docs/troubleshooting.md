@@ -288,7 +288,10 @@ MetaMender adds a movie in no set to its collection's set at the next scan
 - **Movie sets is not ticked** for the movie's library or folder, or the
   library or folder is left out.
 - **TMDB lists it in no collection.** MetaMender asks again once that answer
-  is 180 days old.
+  is 180 days old. To check, open the movie's page on TMDB: it shows the
+  collection the movie belongs to, if any. The movie's own Details window
+  does not show its collection; the Details of a set show the set's **TMDB
+  collection** in the **Ids** entry.
 - **You took it out of the set**, or put it in another set, after
   MetaMender saw it in a set it looks after, or added or moved it.
   MetaMender respects that for good, also after you refresh the movie in

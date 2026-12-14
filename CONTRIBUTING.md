@@ -139,8 +139,9 @@ not part of the unit tests.
   (see `docker/README.md`); every window needs a scene.
 - The icon, window textures, wordmark, banner, social preview, fanart and
   the before-and-after animation are drawn by `python3 docs/art/build_art.py`.
-  Besides Pillow and segno it needs rsvg-convert, ffmpeg, the Noto Sans
-  Display font and an internet connection: the promotional art downloads an
+  Besides Pillow and segno (`segno==1.6.1`, not part of the dev
+  requirements) it needs rsvg-convert, ffmpeg, the Noto Sans Display font
+  and an internet connection: the promotional art downloads an
   episode still and backdrop from TMDB's image server (no API key) into
   `_temp/art-tmdb/`, which is never committed (`docs/art/promo.py`).
 
