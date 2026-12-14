@@ -1054,11 +1054,11 @@ def describe_set(setid: int, libraries: LibraryConfig, tracker: Any) -> Optional
     if plan.reason == LEFT_DUPLICATE and not any(m.from_setid == setid for m in moves):
         return replace(plan, reason=LEFT_SHARED)
     if plan.reason in (LEFT_NO_COLLECTION, LEFT_NO_MAJORITY):
-        unasked = any(
-            tmdb_id and tmdb_id not in collections
-            for m in members if int(m.get("setid") or 0) == setid
-            and _counted_library(m, libraries) is not None
-            for tmdb_id in [extract_ids(m)[0]])
+        tmdb_ids = [
+            extract_ids(m)[0] for m in members
+            if int(m.get("setid") or 0) == setid
+            and _counted_library(m, libraries) is not None]
+        unasked = any(t and t not in collections for t in tmdb_ids)
         return replace(plan, unasked=unasked)
     if plan.reason != LEFT_SHARED:
         return plan

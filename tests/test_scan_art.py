@@ -1916,6 +1916,31 @@ def test_unreachable_final_art_is_left_alone(mock_movie, mock_update, tmp_path, 
 
 @patch("resources.lib.data.kodi.update_item", return_value=True)
 @patch("resources.lib.providers.tmdb.fetch_movie")
+def test_transient_refill_records_no_written_fp(mock_movie, mock_update, tmp_path, kodi_stubs):
+    """A refill of a missing local file that the provider could not answer
+    is no real fetch: the kept fingerprint stays what the last write left."""
+    item = _movie("")
+    item["premiered"] = "2000-01-01"
+    mock_movie.side_effect = _movie_fetch([_tmdb(NL_POSTER, "nl")])
+    tracker = _make_tracker(tmp_path)
+    libs = _libs(frozenset({"poster"}), _DUTCH)
+    ident = compute_identity(item, MOVIE)
+    _scan_movies(tracker, libs, [item])
+    before = tracker.get_keep("movie", ident)["poster"]["written_fp"]
+
+    item["poster"] = LOCAL_POSTER
+    tracker.start_new_cycle()
+    mock_movie.side_effect = TransientProviderError("503")
+    _local_scan(tracker, item, MISSING, libs=libs)
+    after = tracker.get_keep("movie", ident)["poster"]["written_fp"]
+    tracker.close()
+
+    assert before is not None
+    assert after == before
+
+
+@patch("resources.lib.data.kodi.update_item", return_value=True)
+@patch("resources.lib.providers.tmdb.fetch_movie")
 def test_existing_local_file_checked_weekly(mock_movie, mock_update, tmp_path, kodi_stubs):
     item = _movie(LOCAL_POSTER)
     tracker = _make_tracker(tmp_path)

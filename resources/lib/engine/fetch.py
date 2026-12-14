@@ -364,11 +364,11 @@ def _fetch_set(
     information folder when one exists; "title_from_fallback" is true
     whenever the final name is not the library language's own name. The
     flag only feeds from_fallback (monthly rechecks, the Details "From"
-    line. The "plot" is the library language's; the set pass's fallback
-    plot step reads "plots" rather than asking again. Every name TMDB knows is kept
-    as a known name of the collection, so a set Kodi makes under one of
-    them later is recognised as a duplicate. A disabled or failing TMDB
-    makes the record TRANSIENT."""
+    line). The "plot" is the library language's; the set pass's fallback
+    plot step reads "plots" rather than asking again. Every name TMDB
+    knows is kept as a known name of the collection, so a set Kodi makes
+    under one of them later is recognised as a duplicate. A disabled or
+    failing TMDB makes the record TRANSIENT."""
     collection_id = ids.tmdb or ""
     data: Any = None
     if ctx.breaker.is_disabled("tmdb"):
