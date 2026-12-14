@@ -281,6 +281,9 @@ def runner(monkeypatch, tmp_path):
 
     monkeypatch.setattr(module, "rpc", rpc)
     monkeypatch.setattr(module, "alive", lambda url: False)
+    monkeypatch.setattr(module, "kodi_running", lambda url: False)
+    monkeypatch.delenv("KODI_START_CMD", raising=False)
+    monkeypatch.delenv("KODI_STOP_CMD", raising=False)
     monkeypatch.setattr(module, "_install_imdbratings", lambda addons: True)
     module.calls = calls
     return module
@@ -301,11 +304,40 @@ def test_a_failed_install_is_cleaned_up(runner, monkeypatch):
 
 
 def test_cleanup_leaves_an_existing_install_enabled(runner):
-    added = {"addon": False, "imdbratings": False, "addon_data": False}
+    added = {"addon": False, "imdbratings": False, "addon_data": False, "kodi": True}
     runner.uninstall("url", added)
     disabled = [p["addonid"] for m, p in runner.calls if m == "Addons.SetAddonEnabled"]
     assert runner.ADDON_ID not in disabled
     assert runner.HELPER_ID in disabled
+
+
+def test_cleanup_asks_nothing_of_a_kodi_this_run_did_not_start(runner):
+    """A run that stopped before starting Kodi removes its files but never
+    talks to a Kodi that may be another session's."""
+    target = runner.KODI_DATA / "addons" / runner.HELPER_ID
+    target.mkdir()
+    runner.uninstall("url", {"addon": True, "imdbratings": False, "addon_data": False})
+    assert runner.calls == []
+    assert not target.exists()
+
+
+def test_install_refuses_while_any_kodi_runs(runner, monkeypatch):
+    """Nothing in the profile changes while a Kodi runs, even one that does
+    not answer on the web server yet."""
+    monkeypatch.setattr(runner, "kodi_running", lambda url: True)
+    added: dict = {}
+    with pytest.raises(SystemExit):
+        runner.install("url", ":20", added)
+    assert added == {}
+    assert list((runner.KODI_DATA / "addons").iterdir()) == []
+
+
+def test_install_refuses_half_a_launcher(runner, monkeypatch):
+    monkeypatch.setenv("KODI_START_CMD", "launcher start data")
+    added: dict = {}
+    with pytest.raises(SystemExit):
+        runner.install("url", ":20", added)
+    assert added == {}
 
 
 def test_setup_scenes_open_on_their_library_and_row(demo, monkeypatch):

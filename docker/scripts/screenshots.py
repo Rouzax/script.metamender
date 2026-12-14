@@ -20,9 +20,10 @@ removes what it installed (unless --keep), puts Kodi's debug overlay back and
 stops the Kodi it started.
 
 Kodi is started and stopped through KODI_START_CMD and KODI_STOP_CMD when
-they are set (a launcher that knows who else uses the profile; the command
-is split like a shell would, without expanding ~). Without them the script
-starts the Flatpak Kodi itself and refuses to touch a Kodi that already runs.
+both are set (a launcher that knows who else uses the profile; the command
+is split like a shell would, without expanding ~), otherwise the script
+starts the Flatpak Kodi itself. Either way it refuses to run while any Kodi
+runs, so it never changes or quits a Kodi it did not start.
 
 Needs ImageMagick (import, convert) and Estuary as the active skin, so the
 images share one look.
@@ -60,6 +61,8 @@ CLOSE_FLAG = KODI_DATA / "temp" / "metamender-screenshots.close"
 # Space kept around a window's panel, so its rounded corners and frame show.
 MARGIN = 24
 SHOW_LOG_INFO = "debug.showloginfo"
+# The flatpak process this run started itself, if any.
+STARTED: list[subprocess.Popen] = []
 
 
 def rpc(url: str, method: str, params: dict | None = None) -> object:
@@ -157,13 +160,16 @@ def install(url: str, display: str, added: dict[str, bool]) -> None:
     start Kodi. Records in ``added`` what this run added as it goes, so
     uninstall() can remove it even when a later step fails, and sets
     ``added["kodi"]`` once this run has started Kodi."""
-    start = _command("KODI_START_CMD")
-    if not start and alive(url):
+    start, stop = _command("KODI_START_CMD"), _command("KODI_STOP_CMD")
+    if bool(start) != bool(stop):
+        sys.exit("set both KODI_START_CMD and KODI_STOP_CMD, or neither")
+    if kodi_running(url):
         # Kodi only loads a new add-on folder at startup, and a Kodi this
-        # script did not start may be another session's: never quit it here.
-        sys.exit(f"Kodi already answers on {url}. Quit it first, run with "
-                 "--no-restart if it already has this checkout and the helper, or "
-                 "set KODI_START_CMD to a launcher that restarts it.")
+        # script did not start may be another session's: the profile is not
+        # touched while any Kodi runs.
+        sys.exit(f"a Kodi is running (it answers on {url} or flatpak lists it). "
+                 "Stop it first, or run with --no-restart if it already has this "
+                 "checkout and the helper.")
     addons = KODI_DATA / "addons"
     added["addon_data"] = not ADDON_DATA.exists()
     link = addons / ADDON_ID
@@ -179,20 +185,20 @@ def install(url: str, display: str, added: dict[str, bool]) -> None:
     shutil.rmtree(target, ignore_errors=True)
     shutil.copytree(HELPER, target, ignore=shutil.ignore_patterns("__pycache__"))
     if start:
-        # The launcher restarts a Kodi it started for the same holder and
-        # refuses one held by someone else.
+        # The launcher records who holds the profile, so other sessions see it.
         subprocess.run(start, check=True, stdin=subprocess.DEVNULL)
+        added["kodi"] = True
     else:
         # Started cold, Kodi exits a second in when it inherits the terminal:
         # no stdin, its own session, the X authority passed on with the rest
         # of the environment.
-        subprocess.Popen(
+        STARTED.append(subprocess.Popen(
             ["flatpak", "run", "--system", "--branch=stable", "tv.kodi.Kodi"],
             env={**os.environ, "DISPLAY": display},
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, start_new_session=True,
-        )
-    added["kodi"] = True
+        ))
+        added["kodi"] = True
     must(lambda: alive(url), "Kodi to start", timeout=120)
     time.sleep(8)  # the home screen is still building when the web server answers
     for addon in (IMDB_ID, ADDON_ID, HELPER_ID):
@@ -203,20 +209,39 @@ def install(url: str, display: str, added: dict[str, bool]) -> None:
         rpc(url, "Input.Back")
 
 
+def kodi_running(url: str) -> bool:
+    """A Kodi answers, or one is still starting or runs without its web server."""
+    if alive(url):
+        return True
+    listed = subprocess.run(["flatpak", "ps", "--columns=application"],
+                            capture_output=True, text=True, check=False)
+    return "tv.kodi.Kodi" in listed.stdout.split()
+
+
 def stop_kodi(url: str) -> None:
-    """Stop the Kodi this run started."""
+    """Stop the Kodi this run started, also one that never answered."""
     stop = _command("KODI_STOP_CMD")
     if stop:
         subprocess.run(stop, check=False, stdin=subprocess.DEVNULL)
-    elif alive(url):
-        rpc(url, "Application.Quit")
-        wait_for(lambda: not alive(url), timeout=60)
+        return
+    try:
+        if alive(url):
+            rpc(url, "Application.Quit")
+            wait_for(lambda: not alive(url), timeout=60)
+    except (OSError, RuntimeError):
+        pass
+    for process in STARTED:
+        if process.poll() is None:
+            process.terminate()
 
 
 def uninstall(url: str, added: dict[str, bool]) -> None:
     """Remove what this run added, also when Kodi is gone. An install of
     MetaMender that was there before the run stays enabled."""
-    for addon in (HELPER_ID, ADDON_ID) if added.get("addon") else (HELPER_ID,):
+    # Only the Kodi this run started is asked anything: a run that stopped
+    # before starting Kodi has no Kodi of its own to talk to.
+    addon_ids = (HELPER_ID, ADDON_ID) if added.get("addon") else (HELPER_ID,)
+    for addon in addon_ids if added.get("kodi") else ():
         try:
             rpc(url, "Addons.SetAddonEnabled", {"addonid": addon, "enabled": False})
         except (OSError, RuntimeError):
@@ -372,8 +397,11 @@ def main() -> None:
             print(f"copied {len(names)} images to {OUT.relative_to(ROOT)}")
     finally:
         if overlay_was_on and alive(args.rpc):
-            rpc(args.rpc, "Settings.SetSettingValue",
-                {"setting": SHOW_LOG_INFO, "value": True})
+            try:
+                rpc(args.rpc, "Settings.SetSettingValue",
+                    {"setting": SHOW_LOG_INFO, "value": True})
+            except (OSError, RuntimeError):
+                pass
         # With --no-restart nothing was installed by this run. The files go
         # whether or not Kodi still answers.
         if added and not args.keep:
