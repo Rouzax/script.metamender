@@ -105,14 +105,6 @@ Bug Fixes:
     Unlock: string 32821; Restore: string 32590). The reloaded window
     shows the item read-only while Kodi still cannot answer, and closes
     with "Item not found" if it cannot read the item at all.
-  - A collection whose new set was taken back (Kodi filed the movie
-    elsewhere or could not say where it went) gets its set again: Kodi
-    keeps the set it made, empty, and that set used to stop every later
-    scan from adding the collection's movies. An empty set named exactly
-    like one of the collection's TMDB names, and the only set carrying
-    one of its names, now becomes the collection's set (logged as
-    sets.empty_set_reused). A set with a similar name, or with movies in
-    it, still stops the addition.
 
 Performance:
   - A movie TMDB lists in no collection is asked again once that answer
