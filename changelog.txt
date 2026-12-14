@@ -41,6 +41,10 @@ Improvements:
     reloads under the new key.
 
 Bug Fixes:
+  - A set named after its set information folder is now marked as a
+    fallback name when the folder holds a name that is not in the
+    library language, so it is rechecked monthly and the Details window
+    shows where the name came from.
   - An unreachable share no longer marks a local art field that was
     not due as "could not be checked" nor counts it in Update now's
     transient result.

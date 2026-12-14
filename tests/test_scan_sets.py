@@ -288,6 +288,20 @@ def test_set_takes_the_tmdb_name_its_information_folder_has(
     tracker = _make_tracker(tmp_path)
     _scan(tracker, _library())
     assert _set_write(fake)["title"] == "Alien - Filmreihe"
+    assert _fs(tracker)["title"]["from_fallback"] == 1
+    tracker.close()
+
+
+def test_set_named_after_a_folder_in_its_own_language_is_no_fallback(
+        tmp_path, kodi_stubs, fake, tmdb_api, monkeypatch):
+    _folders(tmp_path, monkeypatch, kodi_stubs, fake, NL_NAME)
+    _one_set(fake, title=EN_NAME)
+    tmdb_api["collection"].return_value = _collection(
+        names={"en": EN_NAME, "nl-NL": NL_NAME, "nl": NL_NAME})
+    tracker = _make_tracker(tmp_path)
+    _scan(tracker, _library())
+    assert _set_write(fake)["title"] == NL_NAME
+    assert _fs(tracker)["title"]["from_fallback"] == 0
     tracker.close()
 
 
