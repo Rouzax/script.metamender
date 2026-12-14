@@ -59,7 +59,7 @@ _SEASON_PROPERTIES = ["season", "showtitle", "tvshowid", "art", "title"]
 # A set has no file, ids or date of its own: those come from its members.
 _SET_PROPERTIES = ["title", "plot", "art"]
 
-# What the set planning reads of a movie in a set (engine/sets.py).
+# What the set planning reads of every movie, in a set or not (engine/sets.py).
 _SET_MEMBER_PROPERTIES = ["title", "set", "setid", "file", "uniqueid", "premiered"]
 
 # Kodi's "All seasons" pseudo-entry.

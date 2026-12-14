@@ -748,10 +748,19 @@ def test_shared_sets_only_never_receive_or_duplicate():
                   collections=cols) == []
 
 
-def test_set_with_a_known_name_counts_without_members():
+def test_set_with_a_known_name_counts_through_any_member():
     names = {compute_identity({"collection_id": "5"}, SET): frozenset({"saga"})}
-    assert collections_with_sets([M(7, " Saga ")], [], {"99": "5"}, names) == frozenset({"5"})
-    assert collections_with_sets([M(7, "Other")], [], {"99": "5"}, names) == frozenset()
+    member = _movie(1, 7, ELSEWHERE, tmdb="11")
+    assert collections_with_sets(
+        [M(7, " Saga ")], [member], {"99": "5"}, names) == frozenset({"5"})
+    assert collections_with_sets([M(7, "Other")], [member], {"99": "5"}, names) == frozenset()
+
+
+def test_empty_set_with_a_known_name_is_left_to_the_join():
+    """_new_set_name decides whether the empty set becomes the collection's
+    set or blocks it."""
+    names = {compute_identity({"collection_id": "5"}, SET): frozenset({"saga"})}
+    assert collections_with_sets([M(7, "Saga")], [], {"99": "5"}, names) == frozenset()
 
 
 def test_set_counts_for_a_collection_through_a_member_in_any_library():

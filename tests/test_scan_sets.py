@@ -1098,14 +1098,84 @@ def test_set_carrying_a_fetched_name_is_not_duplicated(tmp_path, kodi_stubs, fak
     """A set Kodi has under one of the collection's TMDB names, that nothing
     told the planning about yet: no second set is made beside it."""
     fake.add_set(9, NL_NAME)
+    fake.add_movie(5, 9, "555", lib="smb://nas/Other/")
     fake.add_movie(1, 0, "20352")
     tracker = _make_tracker(tmp_path)
+    tracker.set_movie_collection("555", "10", date.today().isoformat())
     log = MagicMock()
     with patch.object(sets, "log", log):
         _scan(tracker, _library())
     assert _movie_moves(fake) == []
     assert list(fake.sets) == [9]
     assert NL_NAME.lower() in tracker.get_set_names(IDENTITY)
+    skipped = [e for e in _events(log, "debug") if e.get("event") == "sets.join_skipped"]
+    assert [e["reason"] for e in skipped] == ["has_set"]
+    tracker.close()
+
+
+def _empty_set_left_behind(fake: FakeKodi, tracker: Any, title: str = NL_NAME) -> None:
+    """A creation an earlier scan took back: Kodi keeps the set it made,
+    empty, and the tracker knows the collection's TMDB names."""
+    fake.add_set(9, title)
+    fake.add_movie(1, 0, "20352")
+    tracker.add_set_names(IDENTITY, [EN_NAME, NL_NAME])
+    tracker.commit()
+
+
+def test_empty_set_with_the_collection_name_becomes_its_set(
+        tmp_path, kodi_stubs, fake, tmdb_api):
+    tracker = _make_tracker(tmp_path)
+    _empty_set_left_behind(fake, tracker)
+    log = MagicMock()
+    with patch.object(sets, "log", log):
+        stats = _scan(tracker, _library())
+    assert _movie_moves(fake) == [(1, NL_NAME)]
+    assert list(fake.sets) == [9] and fake.movies[1]["setid"] == 9
+    assert tracker.get_set_move("tmdb:20352")["to_setid"] == 9
+    assert (stats["joined"], stats["sets_created"]) == (1, 0)
+    reused = [e for e in _events(log, "info") if e.get("event") == "sets.empty_set_reused"]
+    assert [(e["set"], e["setid"]) for e in reused] == [(NL_NAME, 9)]
+    tracker.close()
+
+
+def test_misfiled_join_into_an_empty_set_is_taken_back_out(
+        tmp_path, kodi_stubs, fake, tmdb_api):
+    tracker = _make_tracker(tmp_path)
+    _empty_set_left_behind(fake, tracker)
+    fake.add_movie(2, 0, "93456")
+    fake.add_set(5, "Other")
+    fake.file_into = 5
+    stats = _scan(tracker, _library())
+    # The name files movies elsewhere: the collection's next movie waits.
+    assert _movie_moves(fake) == [(1, NL_NAME), (1, "")]
+    assert fake.movies[1]["setid"] == 0 and fake.movies[2]["setid"] == 0
+    assert tracker.get_set_move("tmdb:20352") is None
+    assert stats["joined"] == 0
+    tracker.close()
+
+
+def test_set_with_the_collection_name_and_a_movie_still_blocks(
+        tmp_path, kodi_stubs, fake, tmdb_api):
+    tracker = _make_tracker(tmp_path)
+    _empty_set_left_behind(fake, tracker)
+    fake.add_movie(5, 9, "555", lib="smb://nas/Other/")
+    tracker.set_movie_collection("555", "10", date.today().isoformat())
+    stats = _scan(tracker, _library())
+    assert _movie_moves(fake) == []
+    assert fake.movies[1]["setid"] == 0
+    assert stats["joined"] == 0
+    tracker.close()
+
+
+def test_empty_set_with_a_similar_name_still_blocks(tmp_path, kodi_stubs, fake, tmdb_api):
+    tracker = _make_tracker(tmp_path)
+    _empty_set_left_behind(fake, tracker, title=NL_NAME.upper())
+    log = MagicMock()
+    with patch.object(sets, "log", log):
+        stats = _scan(tracker, _library())
+    assert _movie_moves(fake) == []
+    assert list(fake.sets) == [9]
+    assert stats["joined"] == 0
     skipped = [e for e in _events(log, "debug") if e.get("event") == "sets.join_skipped"]
     assert [e["reason"] for e in skipped] == ["has_set"]
     tracker.close()
@@ -1433,8 +1503,8 @@ def test_join_into_a_set_kodi_no_longer_lists_is_skipped(tmp_path, kodi_stubs, f
     ctx = MagicMock(tracker=tracker)
     join = sets.Join(movieid=3, identity="tmdb:3", title="Film 3", collection_id="86066",
                      to_setid=42, file=LIB + "film3/film.mkv")
-    done, stopped = sets._join_movies(ctx, [join], {}, {}, _library(), "2026-11-26", {},
-                                      lambda: True)
+    done, stopped = sets._join_movies(ctx, [join], {}, frozenset(), {}, _library(),
+                                      "2026-11-26", {}, lambda: True)
     assert (done, stopped) == ({}, False)
     fake.update.assert_not_called()
     tracker.close()

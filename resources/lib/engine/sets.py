@@ -288,10 +288,10 @@ def plan_sets(
     """A plan for every Kodi set (in the order given) and the moves that
     merge duplicate sets.
 
-    ``members`` are the movies in a set (kodi.get_movies_for_sets, setid above 0);
-    ``collections`` maps a movie's TMDB id to its stored collection ("" for
-    none); ``holders`` maps a set identity to the setid its tracker row
-    records; ``names`` maps a set identity to its known lowercased names;
+    ``members`` are the movies in a set (kodi.get_movies_for_sets, setid
+    above 0); ``collections`` maps a movie's TMDB id to its stored
+    collection ("" for none); ``holders`` maps a set identity to the setid
+    its tracker row records; ``names`` maps a set identity to its known lowercased names;
     ``set_moves`` maps a movie identity to its recorded move;
     ``merged_names`` maps a set identity to those of its known names that
     were learned only from a merge (TrackerDB.get_merged_set_names).
@@ -363,8 +363,9 @@ def collections_with_sets(
 ) -> frozenset[str]:
     """Every collection some Kodi set stands for, whatever its plan reason:
     a set with a member (in any library, counted or not) of that stored
-    collection, or titled with a known name of it. Such a collection never
-    gets a second set made beside the one the user left out.
+    collection, or a set with a member titled with a known name of it. Such
+    a collection never gets a second set made beside the one the user left
+    out. A set with no member is left to _new_set_name, which may use it.
 
     ``collections`` must hold the stored collection of every set member in
     any library, not only the counted ones, and of every movie a join may
@@ -376,7 +377,9 @@ def collections_with_sets(
         cid for member in members if int(member.get("setid") or 0) in set_ids
         for cid in [_member_collection(member, collections)] if cid
     }
-    titles = {_name_key(str(s.get("title") or "")) for s in sets}
+    occupied = {int(member.get("setid") or 0) for member in members}
+    titles = {_name_key(str(s.get("title") or "")) for s in sets
+              if int(s.get("setid") or 0) in occupied}
     for cid in {c for c in collections.values() if c} - found:
         if names.get(_set_identity(cid), frozenset()) & titles:
             found.add(cid)
@@ -755,19 +758,24 @@ def _restore_plot(kodi_set: dict[str, Any]) -> str:
 
 
 def _new_set_name(
-    ctx: _ScanCtx, join: Join, listed: list[dict[str, Any]],
+    ctx: _ScanCtx, join: Join, listed: list[dict[str, Any]], occupied: frozenset[int],
     names: dict[str, frozenset[str]], libraries: LibraryConfig, stats: dict[str, Any],
-) -> Optional[str]:
-    """The name to create the set of ``join``'s collection under, or None to
-    leave the collection without a set this scan.
+) -> Optional[tuple[str, Optional[int]]]:
+    """The name to create the set of ``join``'s collection under, with the
+    setid of the empty set to use instead of creating one (None to create),
+    or None to leave the collection without a set this scan.
 
     TMDB's names are recorded either way (and ``names`` updated), so the
     next planning knows a Kodi set that carries one of them: such a set
     means the collection has a set after all, and none is created beside
-    it. The name is picked for the joining movie's folder language, unless
-    the movie set information folder has a subfolder for one of the
-    collection's names: then the set is created under that name, so Kodi
-    finds the folder for it."""
+    it. The one exception is a set with no movie (``occupied`` holds the
+    setids that have one) titled exactly with one of TMDB's names, and the
+    only set carrying a known name: Kodi keeps the set a taken-back
+    creation made and removes empty sets only on Clean library, so that set
+    is used as the collection's set. The name is picked for the joining
+    movie's folder language, unless the movie set information folder has a
+    subfolder for one of the collection's names: then the set is created
+    under that name, so Kodi finds the folder for it."""
     cid = join.collection_id
     identity = _set_identity(cid)
     answer = _ask_tmdb(ctx, _collection_fetch(cid, ctx.tmdb_api_key), identity)
@@ -779,8 +787,14 @@ def _new_set_name(
                   if isinstance(text, str) and text.strip()}
     ctx.tracker.add_set_names(identity, tmdb_names.values())
     names[identity] = ctx.tracker.get_set_names(identity)
-    keys = {_name_key(text) for text in tmdb_names.values()}
-    if any(_name_key(str(s.get("title") or "")) in keys for s in listed):
+    known = names[identity]
+    holding = [s for s in listed if _name_key(str(s.get("title") or "")) in known]
+    if len(holding) == 1:
+        title = str(holding[0].get("title") or "")
+        setid = int(holding[0].get("setid") or 0)
+        if setid not in occupied and title in tmdb_names.values():
+            return title, setid
+    if holding:
         log.debug("Collection already has a set under one of its names",
                   event="sets.join_skipped", movie=join.title, collection_id=cid,
                   reason="has_set")
@@ -797,38 +811,45 @@ def _new_set_name(
         return None
     if ctx.set_folders.root:
         others = [text for text in dict.fromkeys(tmdb_names.values()) if text != picked]
-        return ctx.set_folders.first([picked] + others) or picked
-    return picked
+        return ctx.set_folders.first([picked] + others) or picked, None
+    return picked, None
 
 
 def _join_movies(
     ctx: _ScanCtx, joins: list[Join], kodi_sets: dict[int, dict[str, Any]],
-    names: dict[str, frozenset[str]], libraries: LibraryConfig, today: str,
-    stats: dict[str, Any], before_write: Callable[[], bool],
+    occupied: frozenset[int], names: dict[str, frozenset[str]], libraries: LibraryConfig,
+    today: str, stats: dict[str, Any], before_write: Callable[[], bool],
 ) -> tuple[dict[str, int], bool]:
     """Add each movie in no set to its collection's set by the set's name,
     creating the set with the first movie when the collection has none,
     and keep the join once Kodi's own answer shows the movie there.
 
-    ``kodi_sets`` are Kodi's sets by setid, with the plots they hold now.
-    A join into an existing set must land in it; a creation must land in a
-    set that did not exist before (AddSet files the movie into any set its
-    name LIKE-matches). A misfiled movie is taken out of the set again and
-    nothing is recorded. ``before_write`` runs before each write, as in
-    _move_movies. Returns the setid each collection's movies joined, and
-    whether ``before_write`` said to stop."""
+    ``kodi_sets`` are Kodi's sets by setid, with the plots they hold now;
+    ``occupied`` the setids that hold a movie. A join into an existing set
+    (an empty one _new_set_name picks included) must land in it; a creation
+    must land in a set that did not exist before (AddSet files the movie
+    into any set its name LIKE-matches). A misfiled movie is taken out of
+    the set again and nothing is recorded; after a misfiled creation or
+    join into an empty set, the collection's other movies wait.
+    ``before_write`` runs before each write, as in _move_movies. Returns
+    the setid each collection's movies joined, and whether ``before_write``
+    said to stop."""
     listed = [dict(s) for s in kodi_sets.values()]
     done: dict[str, int] = {}
-    new_names: dict[str, Optional[str]] = {}
+    new_names: dict[str, Optional[tuple[str, Optional[int]]]] = {}
     for join in joins:
         cid = join.collection_id
         target = join.to_setid if join.to_setid is not None else done.get(cid)
+        reused = False
         if target is None:
             if cid not in new_names:
-                new_names[cid] = _new_set_name(ctx, join, listed, names, libraries, stats)
-            name = new_names[cid]
-            if name is None:
+                new_names[cid] = _new_set_name(ctx, join, listed, occupied, names,
+                                               libraries, stats)
+            picked = new_names[cid]
+            if picked is None:
                 continue
+            name, target = picked
+            reused = target is not None
         else:
             found = next((str(s.get("title") or "") for s in listed
                           if int(s.get("setid") or 0) == target), None)
@@ -860,7 +881,7 @@ def _join_movies(
                 movie=join.title, movieid=join.movieid, from_set="", to_set=name,
                 written=ok, setid=landed, cleared=bool(cleared),
             )
-            if target is None:
+            if target is None or reused:
                 # The name files movies elsewhere: the collection's other
                 # movies wait for the next scan.
                 new_names[cid] = None
@@ -868,6 +889,9 @@ def _join_movies(
         created = target is None
         if created:
             listed.append({"setid": landed, "title": name})
+        if reused:
+            log.info("Empty set used as the collection's set", event="sets.empty_set_reused",
+                     set=name, setid=landed, collection_id=cid)
         done[cid] = landed
         ctx.tracker.record_set_move(join.identity, join.movieid, "", landed, today)
         stats["joined"] = stats.get("joined", 0) + 1
@@ -1168,8 +1192,9 @@ def prepare_sets(
         if not stopped:
             current = {sid: dict(s, plot=plots.get(sid, s.get("plot") or ""))
                        for sid, s in by_setid.items()}
-            join_setids, stopped = _join_movies(ctx, joins, current, names, libraries, today,
-                                               stats, write_ok)
+            occupied = frozenset(int(m.get("setid") or 0) for m in members)
+            join_setids, stopped = _join_movies(ctx, joins, current, occupied, names,
+                                                libraries, today, stats, write_ok)
         tracker.commit()
         if join_setids:
             # A created or grown set is planned again from Kodi's own

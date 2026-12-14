@@ -669,6 +669,13 @@ matches set names without regard to upper and lower case), MetaMender does
 not add the movie, and tries again at the next scan. If Kodi still puts the
 movie in the wrong set, MetaMender takes it out again straight away.
 
+Kodi keeps a set it created even when that movie is taken out again, empty,
+until you run **Clean library**. An empty set named exactly like one of the
+collection's names on TMDB (upper and lower case included) becomes the
+collection's set at the next scan, instead of blocking it. An empty set with
+a similar name, or a set under one of the collection's names with movies in
+it, still keeps MetaMender from adding the movie.
+
 **Update now** on a set adds the movies of its collection that MetaMender
 already knows belong to it, without asking TMDB about other movies.
 **Update now** on a movie does not add it to a set; the next scan does.
