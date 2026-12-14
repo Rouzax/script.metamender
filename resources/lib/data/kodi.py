@@ -65,6 +65,9 @@ _SET_MEMBER_PROPERTIES = ["title", "set", "setid", "file", "uniqueid", "premiere
 # Kodi's "All seasons" pseudo-entry.
 _ALL_SEASONS = -1
 
+# JSON-RPC "Invalid params": Kodi's answer for an id it does not hold.
+_INVALID_PARAMS = -32602
+
 
 def _build_properties(media_type: MediaType, art: bool = True) -> list[str]:
     """Build the JSON-RPC property list for a media type.
@@ -119,15 +122,16 @@ def get_all_items(
     """Query Kodi library for items of the given media type.
 
     Args:
-        media_type: The media type to query (MOVIE, TVSHOW, SEASON or
-            EPISODE).
+        media_type: The media type to query (MOVIE, TVSHOW, SEASON,
+            EPISODE or SET). Kodi has no file on a season or a movie set,
+            so their listings never carry one.
         tvshowid: For seasons and episodes, limit to this TV show (Kodi
             param, not filter).
         season: For episodes, limit to this season (requires tvshowid).
         ids_only: Ask for the file only: each item carries its Kodi id,
             label and file, which keeps a listing of a large library cheap
-            and still tells which library an item is in. Kodi has no file
-            on a season or a movie set, so their listings ask for nothing.
+            and still tells which library an item is in. A season's or a
+            set's ids-only listing asks for nothing.
         art: Ask for the art map and expose the managed art slots as
             ``poster`` / ``thumb``. Without it the items carry no art field
             at all, so nothing can read an unrequested slot as empty.
@@ -387,7 +391,6 @@ def get_seasons_for_scan(
 ITEM_FOUND = "found"
 ITEM_GONE = "gone"
 ITEM_FAILED = "failed"
-_INVALID_PARAMS = -32602
 
 
 def lookup_item(
@@ -415,8 +418,9 @@ def get_item_by_id(
     expects the id to exist. lookup_item tells the two apart.
 
     Args:
-        media_type: The media type to query (MOVIE, TVSHOW, SEASON or
-            EPISODE).
+        media_type: The media type to query (MOVIE, TVSHOW, SEASON,
+            EPISODE or SET). Kodi has no file on a season or a movie set,
+            so their listings never carry one.
         item_id: The Kodi database ID for the item.
         art: As for get_all_items.
 
