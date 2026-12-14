@@ -367,6 +367,10 @@ def _holder_identity(
 ENTRY_OWN = ""
 ENTRY_SECOND = "second"
 ENTRY_UNDECIDED = "undecided"
+# What each window, press and picker tells when the rows may not be the
+# item's own, by whose they are: another Kodi entry for the same file holds
+# them, or Kodi could not say. A state not listed here reads as the latter.
+ENTRY_MESSAGES = {ENTRY_SECOND: 32789, ENTRY_UNDECIDED: 32825}
 
 
 def _read_identity(
@@ -586,9 +590,8 @@ _ROW_MOVED = "moved"
 # item's own: another Kodi entry for the same file holds them, or Kodi did
 # not answer about the item or the entry the row records. Each is told as
 # the window's Ids entry and Choose image tell it.
-_SECOND_ENTRY = "second_entry"
-_UNDECIDED_ENTRY = "undecided_entry"
-_NOT_OWN_MESSAGES = {_SECOND_ENTRY: 32789, _UNDECIDED_ENTRY: 32825}
+_SECOND_ENTRY = ENTRY_SECOND
+_UNDECIDED_ENTRY = ENTRY_UNDECIDED
 
 
 class DetailsSession:
@@ -741,7 +744,7 @@ class DetailsSession:
             release_scan_lock()
             if tracker is not None:
                 tracker.close()
-        if result in _NOT_OWN_MESSAGES:
+        if result in ENTRY_MESSAGES:
             self._refuse_not_own(row, result)
         elif result == CHANGED:
             # Also what a stale identity gives (a scan adopted the row while
@@ -766,7 +769,7 @@ class DetailsSession:
                      event="details.identity_changed", identity=self.identity,
                      media_type=self.media_type.name, field=row.key)
             notify(lang(32821))  # Nothing was saved: the item changed
-        elif outcome in _NOT_OWN_MESSAGES:
+        elif outcome in ENTRY_MESSAGES:
             self._refuse_not_own(row, outcome)
         elif outcome == _LOCK_FAILED:
             # Could not save the lock, so the field is not kept / Could not unlock
@@ -821,10 +824,14 @@ class DetailsSession:
         if item is None:
             return None
         show_contexts: dict[int, ShowContext] = {}
-        if self.media_type is SEASON:
-            show_contexts = _enrich_season(tracker, item)
-        key, _scan_key, entry = _read_identity(
-            tracker, self.media_type, item, self.kodi_id, show_contexts, with_age=False)
+        try:
+            if self.media_type is SEASON:
+                show_contexts = _enrich_season(tracker, item)
+            key, _scan_key, entry = _read_identity(
+                tracker, self.media_type, item, self.kodi_id, show_contexts,
+                with_age=False)
+        except KodiQueryError:
+            return _UNDECIDED_ENTRY
         if entry == ENTRY_SECOND:
             return _SECOND_ENTRY
         if entry != ENTRY_OWN:
@@ -835,7 +842,7 @@ class DetailsSession:
         log.info("The rows may no longer be the item's own, nothing saved",
                  event="details.entry_changed", identity=self.identity,
                  media_type=self.media_type.name, field=row.key, cause=refusal)
-        notify(lang(_NOT_OWN_MESSAGES[refusal]))
+        notify(lang(ENTRY_MESSAGES[refusal]))
 
     def choose_image(self, row: DetailRow) -> None:
         """The row's Choose image button: fetch the slot's candidates, show

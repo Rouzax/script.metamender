@@ -54,8 +54,8 @@ Improvements:
 Bug Fixes:
   - A set named after its set information folder is now marked as a
     fallback name when the folder holds a name that is not in the
-    library language, so it is rechecked monthly and the Details window
-    shows where the name came from.
+    library language, so the Details window's From line says the name
+    was a fallback.
   - An unreachable share no longer marks a local art field that was
     not due as "could not be checked" nor counts it in Update now's
     transient result.
@@ -71,8 +71,7 @@ Bug Fixes:
     the upgrade, one lookup per item; content first sampled when already
     old is unchanged.
   - On an item with an NFO file, text and age ratings MetaMender wrote
-    are refreshed again after Reset tracker, as art already was
-    (field_keep's written_fp now backs every non-rating field).
+    are refreshed again after Reset tracker, as art already was.
   - Unlocking a field in the Details window reports a failure, and the
     field stays locked, when the tracker could not forget its first-seen
     art; it used to say the field was unlocked.
@@ -94,13 +93,13 @@ Bug Fixes:
   - Restore original, Keep this value and Let MetaMender update this
     again in the Details window ask again whose MetaMender's record is
     when pressed, as Choose image does before it saves. Nothing is saved
-    and the window reloads read-only when a second entry of the same file
-    now holds the record (string 32789) or Kodi does not answer about the
+    and the window reloads when a second entry of the same file now
+    holds the record (string 32789) or Kodi does not answer about the
     item or the entry the record names (string 32825); nothing is saved
     either when the item's records are now under another key (Keep and
-    Unlock: string 32821; Restore: string 32590). The Details window and
-    Choose image also treat any entry state other than the item's own as
-    one Kodi could not decide, instead of offering actions or failing.
+    Unlock: string 32821; Restore: string 32590). The reloaded window
+    shows the item read-only while Kodi still cannot answer, and closes
+    with "Item not found" if it cannot read the item at all.
 
 Performance:
   - A movie TMDB lists in no collection is asked again once that answer
@@ -109,10 +108,10 @@ Performance:
     first scan are no longer all asked again in one scan half a year
     later.
   - The movie set information folder is listed once per set pass
-    instead of asking the share about each set's folder name on its own
-    (data/setfolder.SetFolders). A name the listing holds only in another
-    case is still asked about once, so a case-insensitive share (SMB,
-    Windows) finds the same folders as before.
+    instead of asking the share about each set's folder name on its own.
+    A name the listing holds only in another case is still asked about
+    once, so a case-insensitive share (SMB, Windows) finds the same
+    folders as before.
   - A scan checks a deleted media folder once: the other missing items
     of the same folder reuse its verdict (gone, or unreachable after a
     VFS error) for the rest of the pass instead of climbing and listing

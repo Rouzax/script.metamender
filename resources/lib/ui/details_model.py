@@ -74,8 +74,8 @@ from resources.lib.engine.sets import (
     LEFT_TIE_LIBRARY,
 )
 from resources.lib.service.details import (
+    ENTRY_MESSAGES,
     ENTRY_OWN,
-    ENTRY_SECOND,
     ENTRY_UNDECIDED,
     can_restore,
 )
@@ -191,10 +191,6 @@ _SET_NOT_ASKED = 32823
 # The same for a movie that was in no set: MetaMender added it.
 _ADDED_HERE = 32786
 _ADDED_BY_METAMENDER = 32785
-# The Ids entry's first line when the rows may not be the item's, by
-# whose they are: another Kodi entry for the same file holds them, or Kodi
-# could not say. A state not listed here reads as the latter.
-_ENTRY_NOTES = {ENTRY_SECOND: 32789, ENTRY_UNDECIDED: 32825}
 
 
 @dataclass
@@ -391,10 +387,10 @@ def _field_row(
             why = _SETTLED_NOTHING
         if reason == REASON_NFO:
             hint = lang(32549)
-        elif settled:
-            hint = lang(32547)
         elif reason == REASON_SET_FOLDER:
             hint = lang(32822)
+        elif settled:
+            hint = lang(32547)
         else:
             hint = lang(32550)
     else:
@@ -686,7 +682,7 @@ def build_rows(
     ids = _ids_row(media_type, item, item_row)
     if entry != ENTRY_OWN:
         rows = [replace(r, actions=()) for r in rows]
-        ids.lines.insert(0, ("", lang(_ENTRY_NOTES.get(entry, _ENTRY_NOTES[ENTRY_UNDECIDED]))))
+        ids.lines.insert(0, ("", lang(ENTRY_MESSAGES.get(entry, ENTRY_MESSAGES[ENTRY_UNDECIDED]))))
     ordered = [ids]
     for group in GROUP_HEADINGS:
         ordered.extend(r for r in rows if r.group == group)

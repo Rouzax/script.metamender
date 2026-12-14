@@ -856,6 +856,17 @@ def test_set_name_kept_for_the_set_information_folder():
     assert title.hint == "set folder"
 
 
+def test_set_name_from_the_folder_keeps_its_hint_once_settled():
+    # An old set whose folder name was sampled once is FINAL; the hint still
+    # says where the name came from.
+    item = {"setid": 40, "title": "Heat Collection", "plot": "", "poster": "",
+            "premiered": "1995-12-15"}
+    fs_map = {"title": _fs("set_folder")}
+    title = _by_key(build_rows(SET, item, {"tmdb_id": "1001"}, fs_map, {}, TODAY))["title"]
+    assert title.group == "left"
+    assert title.hint == "set folder"
+
+
 def test_runtime_kodi_takes_from_the_file():
     # Kodi shows the file's 57 minutes over the 45 MetaMender wrote: the row
     # says what Kodi shows and that MetaMender leaves it.

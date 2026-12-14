@@ -239,8 +239,8 @@ put the movie in another set yourself, "Left in the set *name*: you moved it
 there". MetaMender then never moves it again. When Kodi has re-added the
 movie since (a library refresh does that), after you had taken it out of the
 set MetaMender put it in, the entry names the set Kodi left it in: "Left in
-the set *name*: MetaMender no longer moves this movie". For a movie MetaMender added to
-its collection's set while it was in no set (see
+the set *name*: MetaMender no longer moves this movie". For a movie
+MetaMender added to its collection's set while it was in no set (see
 [Movies in no set](libraries.md#movies-in-no-set)), the entry says "Added to
 this set by MetaMender on *date*"; once you take it out of the set, the line
 goes and MetaMender never adds it again.
@@ -311,13 +311,18 @@ again to save.
 
 Each of these buttons, and **Restore original**, also asks Kodi again whose
 MetaMender's record is, and saves nothing when it may not be this entry's.
-The window then reloads without buttons, with the reason in the
-[Ids](#ids) entry, and a notification says:
+The window then reloads and a notification says:
 
 | Message | What it means |
 |---|---|
 | Kodi lists this file twice. MetaMender manages its other entry, so nothing can be changed here. | Since the window opened, MetaMender's record has come to name the other entry of the same video file. Use Details on that entry. |
 | Kodi could not tell whether MetaMender's record belongs to this entry, so nothing can be changed here now. | Kodi did not answer about this item or about the entry the record names. Try again later. |
+
+After the notification the window reads the item again. It shows the item
+read-only, with the reason in the [Ids](#ids) entry, for as long as Kodi
+still cannot answer or the other entry still holds the record; once Kodi
+answers, the buttons are back. If Kodi cannot return the item at all, the
+window closes with "Item not found".
 
 ## Movie sets
 

@@ -294,10 +294,6 @@ _OUTCOME_MESSAGES = {
 _FAILED_MESSAGE = 32818
 _LOOKING_UP = 32797
 _ITEM_NOT_FOUND = 32345
-# Told when the item's rows may not be its own: Kodi lists the file twice
-# and MetaMender manages the other entry, or Kodi could not say whose they
-# are. A state not listed here reads as the latter.
-_ENTRY_REFUSALS = {details.ENTRY_SECOND: 32789, details.ENTRY_UNDECIDED: 32825}
 
 
 class _Slot(NamedTuple):
@@ -364,8 +360,8 @@ def _gather(media_type: MediaType, kodi_id: int, field: str) -> Union[_Slot, _Re
             identity, scan_identity, entry = details._read_identity(
                 tracker, media_type, item, kodi_id, show_contexts, with_age=False)
             if entry != details.ENTRY_OWN:
-                return _Refusal(NO_IDENTITY, _ENTRY_REFUSALS.get(
-                    entry, _ENTRY_REFUSALS[details.ENTRY_UNDECIDED]))
+                return _Refusal(NO_IDENTITY, details.ENTRY_MESSAGES.get(
+                    entry, details.ENTRY_MESSAGES[details.ENTRY_UNDECIDED]))
         if not identity:
             return _Refusal(NO_IDENTITY, _OUTCOME_MESSAGES[NO_IDENTITY])
         tracked = tracker.get_item(media_type.name, identity)

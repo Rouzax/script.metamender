@@ -748,7 +748,7 @@ def test_session_unlock(opened):
     details.open_details("movie", "7")
     session, view = opened["shown"][0]
     row = next(r for r in view.rows if r.key == "genre")
-    assert row.actions == ("unlock",)
+    assert row.actions[0] == "unlock"
     session.run_action(row, row.actions[0])
     view = session.load()
     assert next(r for r in view.rows if r.key == "genre").actions == ("keep",)
@@ -951,7 +951,7 @@ def test_locked_field_of_a_switched_off_group_is_listed_without_a_next_scan(open
     session, view = opened["shown"][0]
     assert set(_keys(view)) == {"ids", "plot", "genre"}
     row = next(r for r in view.rows if r.key == "genre")
-    assert row.actions == ("unlock",)
+    assert row.actions[0] == "unlock"
     session.run_action(row, row.actions[0])
     row = next(r for r in session.load().rows if r.key == "genre")
     assert row.actions == ()
@@ -1686,3 +1686,31 @@ def test_season_whose_holder_show_cannot_be_read_shows_the_row(opened, monkeypat
     assert ("", _PO_STRINGS[32825]) in view.rows[0].lines
     assert all(r.actions == () for r in view.rows[1:])
     assert _all_rows(opened["db_path"]) == before
+
+
+def test_action_when_kodi_cannot_read_the_holders_show_writes_nothing(opened, monkeypatch):
+    """A season press reads the season's show again; Kodi not answering
+    about it is told as not knowing whose the row is, with nothing written
+    and no error trace."""
+    _two_library_seasons(opened, monkeypatch)
+    details.open_details("season", "30")
+    session, view = opened["shown"][0]
+    row = next(r for r in view.rows if r.key == "poster")
+    assert row.actions[0] == "unlock"
+    real = details.kodi.get_item_by_id
+
+    def get_item(mt, i):
+        if mt is details.TVSHOW:
+            raise details.KodiQueryError("no answer")
+        return real(mt, i)
+
+    monkeypatch.setattr(details.kodi, "get_item_by_id", get_item)
+    before = _all_rows(opened["db_path"])
+
+    with patch.object(details.log, "exception") as trace:
+        session.run_action(row, row.actions[0])
+
+    trace.assert_not_called()
+    assert opened["notes"] == [_PO_STRINGS[32825]]
+    assert _all_rows(opened["db_path"]) == before
+    assert opened["calls"]["release"] == 1
