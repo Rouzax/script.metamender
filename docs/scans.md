@@ -86,8 +86,8 @@ Some exceptions:
   again at the next scan; a failed check never counts as a check.
 - **Local art files** are checked about once a week to see whether they
   still exist (a manual scan and Update now check at once); a deleted one is
-  filled like empty art, and the other local art files in its folder are
-  checked in the same scan. See
+  filled like empty art, and the local art files in its folder that the
+  scan reaches after it are checked straight away too. See
   [If you delete your local art files](libraries.md#if-you-delete-your-local-art-files).
 
 The exact schedule is in the settings: **Staleness threshold (days)** (the one year)

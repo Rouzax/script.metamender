@@ -152,7 +152,7 @@ def test_slow_site_is_down_other_listed() -> None:
             elapsed = time.monotonic() - started
         finally:
             release.set()
-            assert all(event.wait(2) for event in entered.values())
+            assert all(event.wait(_WELL_BEFORE_THE_WAIT) for event in entered.values())
     assert result.tmdb.status == SITE_OK
     assert result.fanart.status == SITE_DOWN
     assert result.cancelled is False
@@ -184,7 +184,7 @@ def test_cancel_ends_the_wait() -> None:
             elapsed = time.monotonic() - started
         finally:
             release.set()
-            assert all(event.wait(2) for event in entered)
+            assert all(event.wait(_WELL_BEFORE_THE_WAIT) for event in entered)
     assert result.cancelled is True
     assert (result.tmdb.status, result.fanart.status) == (SITE_DOWN, SITE_DOWN)
     assert elapsed < _WELL_BEFORE_THE_WAIT
