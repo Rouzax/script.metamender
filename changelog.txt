@@ -39,8 +39,31 @@ Improvements:
     window was open; a notification says "Nothing was saved: the item
     changed since this window opened." (string 32821) and the window
     reloads under the new key.
+  - Details says more precisely why a set or a moved movie is left
+    alone: a set named after its movie set information folder shows the
+    hint "set folder" on its Title; a set left alone because TMDB was not
+    yet asked about all of its movies says "Left alone for now" instead of
+    "TMDB has no collection" (or "no collection holds more than half of
+    its movies"); and a movie Kodi re-added after you took it out of the
+    set MetaMender put it in says "Left in the set X: MetaMender no longer
+    moves this movie" instead of "you moved it there".
+  - Update now on a duplicate movie set names the set it refreshed (the
+    one MetaMender manages) in its notification, as "Updated: Heat
+    Collection", instead of naming the duplicate it merged away.
+  - When a scan finds a local art file missing, the local art files in
+    that folder that the scan reaches after it are checked straight away
+    instead of waiting out their weekly check, so art deleted in bulk
+    (all of a show's episode thumbs, say) is mostly filled in one
+    background scan instead of over a week. A folder the share did not answer for keeps the weekly check.
 
 Bug Fixes:
+  - A set named after its set information folder is now marked as a
+    fallback name when the folder holds a name that is not in the
+    library language, so the Details window's From line says the name
+    was a fallback.
+  - An unreachable share no longer marks a local art field that was
+    not due as "could not be checked" nor counts it in Update now's
+    transient result.
   - A field last sampled while its content was young is sampled once
     more after the content reaches the stability age
     (stale_threshold_days, 365 by default), as the Settings and Scans
@@ -52,6 +75,52 @@ Bug Fixes:
     field that settled this way is sampled once at the first scans after
     the upgrade, one lookup per item; content first sampled when already
     old is unchanged.
+  - On an item with an NFO file, text and age ratings MetaMender wrote
+    are refreshed again after Reset tracker, as art already was.
+  - Unlocking a field in the Details window reports a failure, and the
+    field stays locked, when the tracker could not forget its first-seen
+    art; it used to say the field was unlocked.
+  - A provider answer whose body is JSON but not an object (a list or a
+    bare value) counts as a transient failure, so the field is retried
+    instead of being treated as having no data.
+  - A web image link with no path (such as http://thetvdb.com) counts as
+    a broken link, like one that ends in a slash, so it is replaced
+    instead of being kept as art.
+  - The Details window shows an item read-only when Kodi cannot say
+    whether MetaMender's record belongs to it (Kodi does not answer about
+    the entry the record names, or that entry's show cannot be read or
+    is not listed), with "Kodi could not tell whether MetaMender's record
+    belongs to this entry, so nothing can be changed here now." (string
+    32825), and Choose image refuses with the same message. These are
+    the cases a scan leaves the item unchecked; Keep, Unlock, Restore
+    and Choose image could otherwise write to another entry's record,
+    such as the same show in a second library.
+  - Restore original, Keep this value and Let MetaMender update this
+    again in the Details window ask again whose MetaMender's record is
+    when pressed, as Choose image does before it saves. Nothing is saved
+    and the window reloads when a second entry of the same file now
+    holds the record (string 32789) or Kodi does not answer about the
+    item or the entry the record names (string 32825); nothing is saved
+    either when the item's records are now under another key (Keep and
+    Unlock: string 32821; Restore: string 32590). The reloaded window
+    shows the item read-only while Kodi still cannot answer, and closes
+    with "Item not found" if it cannot read the item at all.
+
+Performance:
+  - A movie TMDB lists in no collection is asked again once that answer
+    is 180 to 209 days old instead of exactly 180: each movie waits an
+    extra 0 to 29 days fixed by its TMDB id, so the movies of one big
+    first scan are no longer all asked again in one scan half a year
+    later.
+  - The movie set information folder is listed once per set pass
+    instead of asking the share about each set's folder name on its own.
+    A name the listing holds only in another case is still asked about
+    once, so a case-insensitive share (SMB, Windows) finds the same
+    folders as before.
+  - A scan checks a deleted media folder once: the other missing items
+    of the same folder reuse its verdict (gone, or unreachable after a
+    VFS error) for the rest of the pass instead of climbing and listing
+    the folders above them again. Each item's own file is still checked.
 
 Internal:
   - Episode identity is "<show key>/SxxEyy", where the show key is the

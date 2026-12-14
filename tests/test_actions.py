@@ -397,11 +397,11 @@ def test_update_now_working_key_clears_the_problem(update_patched):
 # ---------------------------------------------------------------------------
 
 
-def _set_plan(reason=None, title="Heat Collection"):
+def _set_plan(reason=None, title="Heat Collection", managed_setid=None):
     from resources.lib.engine.sets import SetPlan
     return SetPlan(setid=40, title=title, reason=reason, collection_id="1001",
                    file=_AIR, premiered="2023-04-05", member_files=(_AIR,),
-                   managed_setid=None)
+                   managed_setid=managed_setid)
 
 
 @pytest.fixture
@@ -474,6 +474,29 @@ def test_update_now_on_a_duplicate_set_runs_the_merge(set_patched):
     actions.update_now("set", "40")
     set_patched["run_scan"].assert_called_once()
     assert set_patched["notify"].call_args[0][0] == "No changes: Heat Collectie"
+
+
+def test_update_now_on_a_duplicate_names_the_set_it_refreshed(set_patched):
+    set_patched["describe"].return_value = _set_plan(
+        "duplicate", "Heat Collectie", managed_setid=41)
+    set_patched["get_item_by_id"].return_value = {"title": "Heat Collection"}
+    set_patched["run_scan"].return_value = {"updated": 0, "moved": 1}
+    actions.update_now("set", "40")
+    assert [c.args[0] for c in set_patched["notify"].call_args_list] == [
+        "Updated: Heat Collection"]
+    set_patched["get_item_by_id"].assert_called_once_with(actions.SET, 41)
+
+
+def test_update_now_on_a_duplicate_survives_a_failed_title_lookup(set_patched):
+    # The scan has run by then; a Kodi read that fails afterwards only costs
+    # the managed set's name in the toast, not the scan's result.
+    set_patched["describe"].return_value = _set_plan(
+        "duplicate", "Heat Collectie", managed_setid=41)
+    set_patched["get_item_by_id"].side_effect = RuntimeError("Kodi went away")
+    set_patched["run_scan"].return_value = {"updated": 0, "moved": 1}
+    actions.update_now("set", "40")
+    assert [c.args[0] for c in set_patched["notify"].call_args_list] == [
+        "Updated: Heat Collectie"]
 
 
 def test_update_now_on_a_duplicate_whose_movies_all_stay_says_left_alone(set_patched):

@@ -44,8 +44,9 @@ for it.
   movies. First it merges the set's duplicates: movies of the set's TMDB
   collection that sit in a duplicate set are moved into it (see
   [Duplicate sets](libraries.md#duplicate-sets)). On a duplicate, Update now
-  merges it into the set MetaMender manages and refreshes that set. A
-  notification says **Updated** when the set changed or a movie moved.
+  merges it into the set MetaMender manages and refreshes that set; the
+  notification names that set, not the duplicate. A notification says
+  **Updated** when the set changed or a movie moved.
   For a set MetaMender leaves alone, nothing changes and the notification
   says **MetaMender leaves this set alone; Details says why**. That
   includes a duplicate whose movies all stay (you put them there, or their

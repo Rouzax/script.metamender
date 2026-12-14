@@ -189,6 +189,7 @@ Instead of the window, a notification says:
 | MetaMender does not track this item, so it cannot keep a chosen image. | For example a season of a show without a TMDB id, or a movie set MetaMender has never managed. |
 | Item not found | The item or movie set is no longer in Kodi's library, for example because it was removed while the Details window was open. |
 | Kodi lists this file twice. MetaMender manages its other entry, so nothing can be changed here. | Use Details on the other entry of the same video file. |
+| Kodi could not tell whether MetaMender's record belongs to this entry, so nothing can be changed here now. | Kodi did not answer about the entry MetaMender's record names. Try again later. |
 
 When only one site answered, the window still opens with that site's
 images, and a line under the heading says which site could not be reached
@@ -224,12 +225,22 @@ MetaMender knows of the item, without **Restore original**, **Keep this
 value** or **Let MetaMender update this again**: those belong to the other
 entry's Details.
 
+When Kodi does not answer about the entry MetaMender's record names (for
+example the same show in a second library whose show Kodi cannot read
+right now), Details says "Kodi could not tell whether MetaMender's record
+belongs to this entry, so nothing can be changed here now." It shows the
+record without any buttons, and a scan leaves the item alone too. Open
+Details again later.
+
 When MetaMender moved a movie out of a duplicate set (see
 [Duplicate sets](libraries.md#duplicate-sets)), the movie's **Ids** entry says
 so: "Moved by MetaMender from the set *old name* on *date*", or, once you have
 put the movie in another set yourself, "Left in the set *name*: you moved it
-there". MetaMender then never moves it again. For a movie MetaMender added to
-its collection's set while it was in no set (see
+there". MetaMender then never moves it again. When Kodi has re-added the
+movie since (a library refresh does that), after you had taken it out of the
+set MetaMender put it in, the entry names the set Kodi left it in: "Left in
+the set *name*: MetaMender no longer moves this movie". For a movie
+MetaMender added to its collection's set while it was in no set (see
 [Movies in no set](libraries.md#movies-in-no-set)), the entry says "Added to
 this set by MetaMender on *date*"; once you take it out of the set, the line
 goes and MetaMender never adds it again.
@@ -292,10 +303,26 @@ MetaMender does not manage, the window simply shows no **MetaMender's
 pick**.
 
 When MetaMender's record of the item has moved to a different key since the
-window opened (for example because a scan renamed it after a file change),
-**Keep this value** and **Let MetaMender update this again** save
-nothing: a notification says "Nothing was saved: the item changed since this
-window opened." and the window reloads. Press the button again to save.
+window opened (a scan followed a replaced video file, or moved an episode's
+record to its show's key), **Keep this value** and **Let MetaMender update
+this again** save nothing: a notification says "Nothing was saved: the item
+changed since this window opened." and the window reloads. Press the button
+again to save.
+
+Each of these buttons, and **Restore original**, also asks Kodi again whose
+MetaMender's record is, and saves nothing when it may not be this entry's.
+The window then reloads and a notification says:
+
+| Message | What it means |
+|---|---|
+| Kodi lists this file twice. MetaMender manages its other entry, so nothing can be changed here. | Since the window opened, MetaMender's record has come to name the other entry of the same video file. Use Details on that entry. |
+| Kodi could not tell whether MetaMender's record belongs to this entry, so nothing can be changed here now. | Kodi did not answer about this item or about the entry the record names. Try again later. |
+
+After the notification the window reads the item again. It shows the item
+read-only, with the reason in the [Ids](#ids) entry, for as long as Kodi
+still cannot answer or the other entry still holds the record; once Kodi
+answers, the buttons are back. If Kodi cannot return the item at all, the
+window closes with "Item not found".
 
 ## Movie sets
 
@@ -326,8 +353,8 @@ no Restore; to undo one, move the movie back in Kodi or use Kodi's **Remove
 from set**, and MetaMender leaves it there.
 
 When the set's name has a folder in Kodi's movie set information folder,
-its **Title** says "Named after your movie set information folder": the
-name is kept so Kodi still finds the folder (see
+its **Title** says "Named after your movie set information folder" and its
+hint says *set folder*: the name is kept so Kodi still finds the folder (see
 [Movie set information folder](libraries.md#movie-set-information-folder)).
 
 ### A set MetaMender leaves alone
@@ -341,7 +368,8 @@ can still unlock it). Nothing in the set changes.
 | Left alone: its movies are split evenly between libraries | Two libraries (or folders with their own language) hold equally many of its movies, so MetaMender cannot tell which language to use. |
 | Left alone: none of its movies is in an included library | Every movie of the set is in a library or folder you left out, or in none. |
 | Left alone: Movie sets is not ticked for *library* | The set follows that library, and **Movie sets** is off there. |
-| Left alone: TMDB has no collection for its movies | None of its movies belongs to a TMDB collection, as far as MetaMender knows. A movie MetaMender has not asked TMDB about yet counts for none; the next scan or **Update now** asks. |
+| Left alone: TMDB has no collection for its movies | None of its movies belongs to a TMDB collection, as far as MetaMender knows. |
+| Left alone for now: MetaMender has not yet asked TMDB about all of its movies | The set has a movie MetaMender has not asked TMDB about yet, so it cannot say which collection the set follows. The next scan or **Update now** asks; the line then changes to the real reason or the set is managed. It is shown instead of "TMDB has no collection" and "no collection holds more than half" while a question is open. |
 | Left alone: no TMDB collection holds more than half of its movies | The movies come from several collections, as in a set you made by hand. |
 | Merged into *set*: Kodi removes this set at its next library clean | A duplicate of the set MetaMender manages: its movies are moved into *set*. Kodi deletes the empty set when you clean the library. A duplicate whose movies all stay (you put them there, or their library does not have **Movie sets** ticked) shows "Left alone" instead. |
 | Left alone: the set *set* already follows this TMDB collection | The set has a name of its own (such as "Favourites"), shares a collection with *set*, and holds a movie of another collection or one whose collection MetaMender does not know. MetaMender moves nothing into or out of it. |

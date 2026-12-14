@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from resources.lib.constants import COUNTRY_CODES
 from resources.lib.data.libraries import (
@@ -79,7 +80,7 @@ def test_art_source_round_trips(tmp_path):
                   fallback_language="", toggles=frozenset(), art_source=1)
     assert save_libraries(p, LibraryConfig([lib])) is True
     assert load_libraries(p).libraries[0].art_source == 1
-    assert json.loads(open(p, encoding="utf-8").read())["libraries"][0]["art_source"] == 1
+    assert json.loads(Path(p).read_text(encoding="utf-8"))["libraries"][0]["art_source"] == 1
 
 
 def test_art_source_out_of_range_reads_tmdb(tmp_path):

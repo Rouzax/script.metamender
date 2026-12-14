@@ -1019,10 +1019,12 @@ def test_set_locked_and_forget_fingerprint_report_a_failed_write(tmp_path):
     db.commit()
     assert db.set_locked("movie", "Heat (1995)", "plot", True) is True
     assert db.forget_field_fingerprint("movie", "Heat (1995)", "plot") is True
+    assert db.forget_first_fp("movie", "Heat (1995)", "poster") is True
     db.commit()
     db._conn.execute("PRAGMA query_only = ON")
     assert db.set_locked("movie", "Heat (1995)", "plot", False) is False
     assert db.forget_field_fingerprint("movie", "Heat (1995)", "plot") is False
+    assert db.forget_first_fp("movie", "Heat (1995)", "poster") is False
     db.close()
 
 
@@ -1204,6 +1206,16 @@ def test_movie_collection_round_trip(tmp_path):
     assert db.get_movie_collection_row("603") == {
         "collection_id": "9999", "checked_on": "2026-11-08"}
     assert db.get_movie_collection_row("1") is None
+    db.close()
+
+
+def test_movie_collection_row_reads_null_columns_as_empty(tmp_path):
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    db._conn.execute(
+        "INSERT INTO movie_collections (tmdb_id, collection_id, checked_on)"
+        " VALUES ('7', '', NULL)")
+    db._conn.commit()
+    assert db.get_movie_collection_row("7") == {"collection_id": "", "checked_on": ""}
     db.close()
 
 

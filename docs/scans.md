@@ -34,8 +34,9 @@ show, season or episode has **Stop scan**. The scan stops after the item it is
 working on; nothing is undone. The next background full scan (the scheduled
 one or the one when Kodi starts) carries on from where this one stopped
 (unless **Resume interrupted scans** is off, then it starts from the
-beginning). A manual scan always starts from the beginning. A scan after a library update looks only at the new items and
-leaves that point where it is. Update now is not affected.
+beginning). A manual scan always starts from the beginning. A scan after a
+library update looks only at the new items and leaves that point where it is.
+Update now is not affected.
 
 ## How often a field is checked
 
@@ -69,21 +70,24 @@ Some exceptions:
   from the show's first air date when no episode in the library has an air
   date. While its newest episode is less than a year old, the show keeps
   being checked: after the week, month and three months, about every three
-  months. Each new episode in your library moves that year on. Once the
-  newest episode is more than a year old, as for a show that has ended, the
-  show is settled.
+  months. Each new episode in your library moves that year on. When the
+  newest episode turns a year old, as for a show that has ended, the show is
+  checked once more and then settled.
 - **A show that was already settled before version 1.5.0 and is still
   airing** is checked at the first scan after the update, or within about three
   months if it already has a later check planned, then about every
-  three months. A show MetaMender first saw when it was already more than a
-  year old gets one check after about a month before that.
+  three months. A show that was checked only once before (it was already
+  more than a year old when MetaMender first saw it) is checked at the first
+  scan after the update, again about a month later, and then about every
+  three months.
 - **A season's poster** follows the season's age: the air date of its first
   episode.
 - **A field MetaMender could not check** (a site did not answer) is tried
   again at the next scan; a failed check never counts as a check.
 - **Local art files** are checked about once a week to see whether they
   still exist (a manual scan and Update now check at once); a deleted one is
-  filled like empty art. See
+  filled like empty art, and the local art files in its folder that the
+  scan reaches after it are checked straight away too. See
   [If you delete your local art files](libraries.md#if-you-delete-your-local-art-files).
 
 The exact schedule is in the settings: **Staleness threshold (days)** (the one year)

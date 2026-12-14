@@ -84,8 +84,12 @@ class FakeKodi:
         }
 
     def list_items(self, media_type, **_kw):
+        # Kodi's GetMovieSets groups movies by set: a set with no movie is
+        # never listed.
         assert media_type is SET
-        return [kodi.flatten_art(dict(s, art=dict(s["art"])), SET) for s in self.sets.values()]
+        held = {int(m.get("setid") or 0) for m in self.movies.values()}
+        return [kodi.flatten_art(dict(s, art=dict(s["art"])), SET)
+                for setid, s in self.sets.items() if setid in held]
 
     def members(self):
         return [dict(m) for m in self.movies.values()]
@@ -278,6 +282,42 @@ def test_set_keeps_the_name_its_information_folder_has(
     tracker.close()
 
 
+def test_user_rename_to_a_folder_name_is_still_a_change_outside(
+        tmp_path, kodi_stubs, fake, tmdb_api, monkeypatch):
+    """The user's own rename is locked even when the new name is one an
+    information folder has."""
+    _folders(tmp_path, monkeypatch, kodi_stubs, fake, "Minions and Gru")
+    _one_set(fake)
+    tracker = _make_tracker(tmp_path)
+    _scan(tracker, _library())
+    assert fake.sets[1]["title"] == NL_NAME
+    fake.sets[1]["title"] = "Minions and Gru"
+    _make_due(tracker)
+    fake.update.reset_mock()
+    _scan(tracker, _library())
+    assert "title" not in _set_write(fake)
+    assert "title" in tracker.locked_fields("set", IDENTITY)
+    assert _fs(tracker)["title"]["last_reason"] == REASON_CHANGED_OUTSIDE
+    tracker.close()
+
+
+def test_set_is_renamed_once_its_information_folder_is_gone(
+        tmp_path, kodi_stubs, fake, tmdb_api, monkeypatch):
+    _folders(tmp_path, monkeypatch, kodi_stubs, fake, EN_NAME)
+    _one_set(fake)
+    tracker = _make_tracker(tmp_path)
+    _scan(tracker, _library())
+    assert fake.sets[1]["title"] == EN_NAME
+    assert _fs(tracker)["title"]["last_reason"] == REASON_SET_FOLDER
+    (tmp_path / "MovieSets" / EN_NAME).rmdir()
+    _make_due(tracker)
+    fake.update.reset_mock()
+    _scan(tracker, _library())
+    assert _set_write(fake)["title"] == NL_NAME
+    assert "title" not in tracker.locked_fields("set", IDENTITY)
+    tracker.close()
+
+
 def test_set_takes_the_tmdb_name_its_information_folder_has(
         tmp_path, kodi_stubs, fake, tmdb_api, monkeypatch):
     _folders(tmp_path, monkeypatch, kodi_stubs, fake, "Alien - Filmreihe")
@@ -288,6 +328,20 @@ def test_set_takes_the_tmdb_name_its_information_folder_has(
     tracker = _make_tracker(tmp_path)
     _scan(tracker, _library())
     assert _set_write(fake)["title"] == "Alien - Filmreihe"
+    assert _fs(tracker)["title"]["from_fallback"] == 1
+    tracker.close()
+
+
+def test_set_named_after_a_folder_in_its_own_language_is_no_fallback(
+        tmp_path, kodi_stubs, fake, tmdb_api, monkeypatch):
+    _folders(tmp_path, monkeypatch, kodi_stubs, fake, NL_NAME)
+    _one_set(fake, title=EN_NAME)
+    tmdb_api["collection"].return_value = _collection(
+        names={"en": EN_NAME, "nl-NL": NL_NAME, "nl": NL_NAME})
+    tracker = _make_tracker(tmp_path)
+    _scan(tracker, _library())
+    assert _set_write(fake)["title"] == NL_NAME
+    assert _fs(tracker)["title"]["from_fallback"] == 0
     tracker.close()
 
 
@@ -296,6 +350,7 @@ def test_set_renamed_when_no_folder_applies(
         tmp_path, kodi_stubs, fake, tmdb_api, monkeypatch, folder_state):
     if folder_state == "error":
         _folders(tmp_path, monkeypatch, kodi_stubs, fake, EN_NAME)
+        kodi_stubs["xbmcvfs"].listdir = MagicMock(side_effect=OSError("down"))
         kodi_stubs["xbmcvfs"].exists = MagicMock(side_effect=OSError("down"))
     _one_set(fake)
     tracker = _make_tracker(tmp_path)
@@ -895,6 +950,25 @@ def test_created_set_takes_the_name_of_its_set_information_folder(
     tracker.close()
 
 
+def test_set_information_folder_listed_once_per_pass(
+        tmp_path, kodi_stubs, fake, tmdb_api, monkeypatch):
+    _folders(tmp_path, monkeypatch, kodi_stubs, fake, EN_NAME)
+    _one_set(fake)
+    fake.add_movie(3, 0, "211672")
+    tracker = _make_tracker(tmp_path)
+    _scan(tracker, _library())
+    # The folder keeps the set's name, and the movie in no set joins it.
+    assert "title" not in _set_write(fake)
+    assert _movie_moves(fake) == [(3, EN_NAME)]
+    vfs = kodi_stubs["xbmcvfs"]
+    listings = [c for c in vfs.listdir.call_args_list
+                if str(c.args[0]).startswith(fake.set_folder)]
+    assert len(listings) == 1
+    assert not [c for c in vfs.exists.call_args_list
+                if str(c.args[0]).startswith(fake.set_folder)]
+    tracker.close()
+
+
 def test_stop_during_joins_keeps_the_written_join_only(tmp_path, kodi_stubs, fake, tmdb_api):
     fake.add_movie(1, 0, "20352")
     fake.add_movie(2, 0, "93456")
@@ -913,6 +987,12 @@ def test_stop_during_joins_keeps_the_written_join_only(tmp_path, kodi_stubs, fak
     assert fake.movies[2]["setid"] == 0
     assert stats["stopped"] and stats["processed"] == 0
     assert stats["joined"] == 1
+    # The next scan finishes the joins into the one set.
+    _scan(tracker, _library())
+    assert _movie_moves(fake) == [(1, NL_NAME), (2, NL_NAME)]
+    assert fake.movies[2]["setid"] == 1
+    assert list(fake.sets) == [1]
+    assert tracker.get_set_move("tmdb:93456")["to_setid"] == 1
     tracker.close()
 
 
@@ -934,6 +1014,10 @@ def test_stop_during_lookups_asks_no_further_and_joins_nothing(
     tmdb_api["collection"].assert_not_called()
     assert stats["stopped"] and stats["aborted"]
     assert stats["joined"] == 0 and stats["processed"] == 0
+    # The next scan asks only for the movie not yet answered, then joins both.
+    _scan(tracker, _library())
+    assert [c.args[0] for c in tmdb_api["member"].call_args_list] == ["20352", "93456"]
+    assert fake.movies[1]["setid"] == fake.movies[2]["setid"] == 1
     tracker.close()
 
 
@@ -1001,8 +1085,10 @@ def test_creation_skipped_when_the_name_would_match_another_set(
     tmdb_api["collection"].return_value = _collection(
         names={"en": "100% Wolf Collection"}, plots={})
     fake.add_set(9, "100x Wolf Collection")
+    fake.add_movie(50, 9, "555", lib="smb://nas/Other/")
     fake.add_movie(1, 0, "20352")
     tracker = _make_tracker(tmp_path)
+    tracker.set_movie_collection("555", "10", date.today().isoformat())
     log = MagicMock()
     with patch.object(sets, "log", log):
         stats = _scan(tracker, _library())
@@ -1014,12 +1100,30 @@ def test_creation_skipped_when_the_name_would_match_another_set(
     tracker.close()
 
 
+def test_empty_set_left_by_a_failed_creation_is_filled_at_the_next_scan(
+        tmp_path, kodi_stubs, fake, tmdb_api):
+    """Kodi never lists a set without movies, and AddSet files a movie into
+    a set that already has the name: the creation that failed its check
+    left an empty set behind, and the next scan's creation lands in it."""
+    fake.add_set(9, NL_NAME)
+    fake.add_movie(1, 0, "20352")
+    tracker = _make_tracker(tmp_path)
+    stats = _scan(tracker, _library())
+    assert fake.movies[1]["setid"] == 9
+    assert list(fake.sets) == [9]
+    assert stats["joined"] == 1
+    assert tracker.get_set_move("tmdb:20352") is not None
+    tracker.close()
+
+
 def test_set_carrying_a_fetched_name_is_not_duplicated(tmp_path, kodi_stubs, fake, tmdb_api):
     """A set Kodi has under one of the collection's TMDB names, that nothing
     told the planning about yet: no second set is made beside it."""
     fake.add_set(9, NL_NAME)
+    fake.add_movie(50, 9, "555", lib="smb://nas/Other/")
     fake.add_movie(1, 0, "20352")
     tracker = _make_tracker(tmp_path)
+    tracker.set_movie_collection("555", "10", date.today().isoformat())
     log = MagicMock()
     with patch.object(sets, "log", log):
         _scan(tracker, _library())
@@ -1317,6 +1421,7 @@ def test_misfiled_join_puts_back_the_plot_of_the_set_it_landed_in(
         tmp_path, kodi_stubs, fake, tmdb_api):
     _one_set(fake)
     fake.add_set(5, "Other", "Other plot")
+    fake.add_movie(50, 5, "555", lib="smb://nas/Other/")
     fake.add_movie(3, 0, "211672")
     fake.file_into = 5
     real = fake.update.side_effect
@@ -1328,6 +1433,7 @@ def test_misfiled_join_puts_back_the_plot_of_the_set_it_landed_in(
         return done
     fake.update.side_effect = overwrite_plot
     tracker = _make_tracker(tmp_path)
+    tracker.set_movie_collection("555", "10", date.today().isoformat())
     _scan(tracker, _library())
     assert fake.sets[5]["plot"] == "Other plot"
     assert _set_write(fake, 5) == {"plot": "Other plot"}
@@ -1337,10 +1443,12 @@ def test_misfiled_join_puts_back_the_plot_of_the_set_it_landed_in(
 def test_misfiled_creation_writes_no_further_movie_of_the_collection(
         tmp_path, kodi_stubs, fake, tmdb_api):
     fake.add_set(5, "Other")
+    fake.add_movie(50, 5, "555", lib="smb://nas/Other/")
     fake.add_movie(1, 0, "20352")
     fake.add_movie(2, 0, "93456")
     fake.file_into = 5
     tracker = _make_tracker(tmp_path)
+    tracker.set_movie_collection("555", "10", date.today().isoformat())
     stats = _scan(tracker, _library())
     assert _movie_moves(fake) == [(1, NL_NAME), (1, "")]
     assert fake.movies[2]["setid"] == 0

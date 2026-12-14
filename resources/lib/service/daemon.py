@@ -815,12 +815,15 @@ def run() -> None:
                             "Skipping scan, video is playing",
                             event="service.skip_playback",
                         )
-                elif should_scan and playback_wait_since is not None:
-                    log.debug(
-                        "Playback stopped, scan can start",
-                        event="service.playback_wait_end",
-                        waited_s=int(time.monotonic() - playback_wait_since),
-                    )
+                elif playback_wait_since is not None:
+                    # A wait also ends when the scan stops being due: the next
+                    # due scan found playing starts a new wait, and says so.
+                    if should_scan:
+                        log.debug(
+                            "Playback stopped, scan can start",
+                            event="service.playback_wait_end",
+                            waited_s=int(time.monotonic() - playback_wait_since),
+                        )
                     playback_wait_since = None
 
                 settings: dict[str, Any] | None = None

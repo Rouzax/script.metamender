@@ -213,7 +213,8 @@ You deleted local art files so MetaMender would fill the art, but Kodi still
 shows no image.
 
 - **It has not been checked yet.** Background scans check whether local art
-  files still exist once a week. Open MetaMender from **Add-ons > Program
+  files still exist once a week (a missing file makes them check the files
+  in its folder that come after it at once). Open MetaMender from **Add-ons > Program
   add-ons > MetaMender** to run a manual scan, which checks them all at
   once, or use **Update now** on the item.
 - **Its tick is off for the library.** Only ticked art types are checked:
@@ -249,6 +250,9 @@ A set keeps its name, plot and art when:
 - **Its movies do not share one TMDB collection**: no collection holds more
   than half of them, as with a set you made by hand. A movie TMDB knows no
   collection for counts against every collection.
+- **MetaMender has not asked TMDB about all of its movies yet.** Details
+  says "Left alone for now". The next scan, or **Update now** on the set,
+  asks, and the set is then managed or shows the real reason.
 - **TMDB did not answer** when MetaMender asked for a movie's collection.
   That movie then counts for no collection in that scan, which can leave
   the set alone; MetaMender asks again at the next scan.
@@ -285,7 +289,11 @@ MetaMender adds a movie in no set to its collection's set at the next scan
 - **Movie sets is not ticked** for the movie's library or folder, or the
   library or folder is left out.
 - **TMDB lists it in no collection.** MetaMender asks again once that answer
-  is 180 days old.
+  is six to seven months old (180 to 209 days, spread per movie so the
+  questions do not all come in one scan). To check, open the movie's page
+  on TMDB: it shows the collection the movie belongs to, if any. The
+  movie's own Details window does not show its collection; the Details of
+  a set show the set's **TMDB collection** in the **Ids** entry.
 - **You took it out of the set**, or put it in another set, after
   MetaMender saw it in a set it looks after, or added or moved it.
   MetaMender respects that for good, also after you refresh the movie in

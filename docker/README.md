@@ -142,8 +142,23 @@ python3 docker/scripts/screenshots.py --apply            # also copy them to doc
 
 Look at the staged images before `--apply`. The script installs this
 checkout (a symlink), the IMDb ratings module (from the official Kodi mirror)
-and the helper, restarts Kodi, and removes what it added at the end
-(`--keep` leaves it). MetaMender stays in its "setup not finished" state, in
+and the helper, starts Kodi, and at the end removes what it added and stops
+the Kodi it started (`--keep` leaves both). On a test rig shared with other
+work, let a launcher that knows who uses the profile start and stop Kodi:
+
+```bash
+export KODI_START_CMD="$HOME/path/to/launcher start data --by screenshots"
+export KODI_STOP_CMD="$HOME/path/to/launcher stop data --by screenshots"
+```
+
+Set both or neither; they are split like a shell would split them, without
+expanding `~`. Without them the script starts the Flatpak Kodi itself on
+`--display` (with `XAUTHORITY` from the environment when the X server needs
+one). Either way it refuses to run while any Kodi runs (one answering on
+`--rpc`, or one `flatpak ps` lists), so it never changes or quits someone
+else's Kodi: stop yours first, or use `--no-restart` with a Kodi that
+already runs this checkout and the helper.
+MetaMender stays in its "setup not finished" state, in
 which the service never scans or writes, so the shared library is not
 touched; the script refuses to run if the profile says setup is finished.
 Needs ImageMagick (`import`, `convert`) and Estuary as the active skin. The

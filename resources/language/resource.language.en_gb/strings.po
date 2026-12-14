@@ -1886,3 +1886,19 @@ msgstr ""
 msgctxt "#32821"
 msgid "Nothing was saved: the item changed since this window opened."
 msgstr ""
+
+msgctxt "#32822"
+msgid "set folder"
+msgstr ""
+
+msgctxt "#32823"
+msgid "Left alone for now: MetaMender has not yet asked TMDB about all of its movies"
+msgstr ""
+
+msgctxt "#32824"
+msgid "Left in the set {}: MetaMender no longer moves this movie"
+msgstr ""
+
+msgctxt "#32825"
+msgid "Kodi could not tell whether MetaMender's record belongs to this entry, so nothing can be changed here now."
+msgstr ""

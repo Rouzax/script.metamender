@@ -557,12 +557,142 @@ def test_details_when_kodi_does_not_answer_about_the_holder_shows_the_row(
     _second_entry(opened, monkeypatch)
     monkeypatch.setattr(details.kodi, "lookup_item",
                         lambda mt, i, art=False: (details.kodi.ITEM_FAILED, None))
+    before = _all_rows(opened["db_path"])
 
     details.open_details("movie", "8")
 
     session, view = opened["shown"][0]
     assert session.identity == "tmdb:949"
     assert ("", _PO_STRINGS[32789]) not in view.rows[0].lines
+    assert ("", _PO_STRINGS[32825]) in view.rows[0].lines
+    assert all(r.actions == () for r in view.rows[1:])
+    assert _all_rows(opened["db_path"]) == before
+
+
+@pytest.mark.parametrize("state", ["second", "undecided"])
+@pytest.mark.parametrize("field", ["plot", "genre", "studio"],
+                         ids=["restore", "unlock", "keep"])
+def test_action_on_an_entry_that_is_no_longer_its_own_writes_nothing(
+        opened, monkeypatch, field, state):
+    """The window opened on movie 7 as the row's own entry; before the press
+    the row came to record movie 8, the same file. A press on 7 then writes
+    nothing and says Kodi could not tell whose the row is; the reload that
+    follows shows the rows read-only."""
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("movie", "tmdb:949", "Heat", kodi_id=7)
+    tracker.keep_original("movie", "tmdb:949", "plot", "old plot")
+    tracker.set_written_fp("movie", "tmdb:949", "plot", fingerprint("new plot"))
+    tracker.set_locked("movie", "tmdb:949", "genre", True)
+    tracker.commit()
+    tracker.close()
+    details.open_details("movie", "7")
+    session, view = opened["shown"][0]
+    row = next(r for r in view.rows if r.key == field)
+    assert row.actions == ({"plot": "restore", "genre": "unlock",
+                            "studio": "keep"}[field],)
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("movie", "tmdb:949", kodi_id=8)
+    tracker.commit()
+    tracker.close()
+    entries = {7: MOVIE_ITEM, 8: dict(MOVIE_ITEM, movieid=8)}
+    monkeypatch.setattr(details.kodi, "get_item_by_id",
+                        lambda mt, i: dict(entries[i]) if i in entries else None)
+    if state == "undecided":
+        monkeypatch.setattr(details.kodi, "lookup_item",
+                            lambda mt, i, art=False: (details.kodi.ITEM_FAILED, None))
+    before = _all_rows(opened["db_path"])
+
+    with patch.object(details.kodi, "update_item", return_value=True) as upd:
+        session.run_action(row, row.actions[0])
+
+    upd.assert_not_called()
+    assert opened["notes"] == [_PO_STRINGS[32789 if state == "second" else 32825]]
+    assert _all_rows(opened["db_path"]) == before
+    assert opened["calls"]["acquire"] == 1 and opened["calls"]["release"] == 1
+    assert all(r.actions == () for r in session.reload().rows[1:])
+
+
+def _restore_unlock_keep(opened):
+    """Movie 7 holds the row, with a restorable plot, a locked genre and a
+    studio to keep; the window is open on it. Returns the session and the
+    rows by field."""
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("movie", "tmdb:949", "Heat", kodi_id=7)
+    tracker.keep_original("movie", "tmdb:949", "plot", "old plot")
+    tracker.set_written_fp("movie", "tmdb:949", "plot", fingerprint("new plot"))
+    tracker.set_locked("movie", "tmdb:949", "genre", True)
+    tracker.commit()
+    tracker.close()
+    details.open_details("movie", "7")
+    session, view = opened["shown"][0]
+    return session, {r.key: r for r in view.rows}
+
+
+@pytest.mark.parametrize("field", ["plot", "genre", "studio"],
+                         ids=["restore", "unlock", "keep"])
+def test_action_when_kodi_does_not_answer_about_the_item_writes_nothing(
+        opened, monkeypatch, field):
+    session, rows = _restore_unlock_keep(opened)
+    monkeypatch.setattr(details.kodi, "lookup_item",
+                        lambda mt, i, art=False: (details.kodi.ITEM_FAILED, None))
+    before = _all_rows(opened["db_path"])
+
+    with patch.object(details.kodi, "update_item", return_value=True) as upd:
+        session.run_action(rows[field], rows[field].actions[0])
+
+    upd.assert_not_called()
+    assert opened["notes"] == [_PO_STRINGS[32825]]
+    assert _all_rows(opened["db_path"]) == before
+    assert opened["calls"]["release"] == 1
+
+
+@pytest.mark.parametrize("field", ["genre", "studio"], ids=["unlock", "keep"])
+def test_lock_action_after_the_item_resolves_to_another_key_writes_nothing(
+        opened, monkeypatch, field):
+    """At the press the item's rows are found under another key than the
+    window read (its file-qualified row now exists), while the old row is
+    still there: nothing is written under the old key and the window
+    reloads."""
+    session, rows = _restore_unlock_keep(opened)
+    own = "tmdb:949|/movies/Heat.mkv"
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("movie", own, "Heat", kodi_id=7)
+    tracker.upsert_item("movie", "tmdb:949", kodi_id=8)
+    tracker.commit()
+    tracker.close()
+    entries = {7: MOVIE_ITEM, 8: dict(MOVIE_ITEM, movieid=8, file="/movies/Heat (copy).mkv")}
+    monkeypatch.setattr(details.kodi, "get_item_by_id",
+                        lambda mt, i: dict(entries[i]) if i in entries else None)
+    before = _all_rows(opened["db_path"])
+
+    session.run_action(rows[field], rows[field].actions[0])
+
+    assert opened["notes"] == [_PO_STRINGS[32821]]
+    assert _all_rows(opened["db_path"]) == before
+    session.reload()
+    assert session.identity == own
+
+
+def test_restore_after_the_item_resolves_to_another_key_writes_nothing(
+        opened, monkeypatch):
+    session, rows = _restore_unlock_keep(opened)
+    own = "tmdb:949|/movies/Heat.mkv"
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("movie", own, "Heat", kodi_id=7)
+    tracker.upsert_item("movie", "tmdb:949", kodi_id=8)
+    tracker.commit()
+    tracker.close()
+    entries = {7: MOVIE_ITEM, 8: dict(MOVIE_ITEM, movieid=8, file="/movies/Heat (copy).mkv")}
+    monkeypatch.setattr(details.kodi, "get_item_by_id",
+                        lambda mt, i: dict(entries[i]) if i in entries else None)
+    before = _all_rows(opened["db_path"])
+
+    with patch.object(details.kodi, "update_item", return_value=True) as upd:
+        session.run_action(rows["plot"], rows["plot"].actions[0])
+
+    upd.assert_not_called()
+    assert opened["notes"] == [_PO_STRINGS[32590]]
+    assert _all_rows(opened["db_path"]) == before
 
 
 def _restorable(opened):
@@ -618,7 +748,7 @@ def test_session_unlock(opened):
     details.open_details("movie", "7")
     session, view = opened["shown"][0]
     row = next(r for r in view.rows if r.key == "genre")
-    assert row.actions == ("unlock",)
+    assert row.actions[0] == "unlock"
     session.run_action(row, row.actions[0])
     view = session.load()
     assert next(r for r in view.rows if r.key == "genre").actions == ("keep",)
@@ -672,6 +802,15 @@ def test_session_unlock_failure_tells_the_user(opened, failure):
     assert opened["notes"] == [_PO_STRINGS[32596]]
     view = session.load()
     assert next(r for r in view.rows if r.key == "genre").actions == ("unlock",)
+
+
+def test_lock_action_failure_while_reading_the_row_tells_the_user(opened):
+    session, row = _locked_genre(opened)
+    with patch.object(TrackerDB, "get_item",
+                      side_effect=sqlite3.OperationalError("database is locked")):
+        session.run_action(row, row.actions[0])
+    assert opened["notes"] == [_PO_STRINGS[32596]]
+    assert opened["calls"]["acquire"] == 1 and opened["calls"]["release"] == 1
 
 
 def test_session_restore_lock_failure_tells_the_user(opened):
@@ -812,7 +951,7 @@ def test_locked_field_of_a_switched_off_group_is_listed_without_a_next_scan(open
     session, view = opened["shown"][0]
     assert set(_keys(view)) == {"ids", "plot", "genre"}
     row = next(r for r in view.rows if r.key == "genre")
-    assert row.actions == ("unlock",)
+    assert row.actions[0] == "unlock"
     session.run_action(row, row.actions[0])
     row = next(r for r in session.load().rows if r.key == "genre")
     assert row.actions == ()
@@ -998,6 +1137,16 @@ def test_unlock_poster_forgets_first_seen(db):
     assert db.get_first_fp("movie", IDENT, "poster") is None
 
 
+def test_unlock_reports_a_failed_first_seen_forget(db):
+    db.set_first_fp("movie", IDENT, "poster", "fp1")
+    db.set_locked("movie", IDENT, "poster", True)
+    db.commit()
+    with patch.object(db, "forget_first_fp", return_value=False):
+        assert details.unlock_field(db, MOVIE, IDENT, "poster") is False
+    assert db.get_keep("movie", IDENT)["poster"]["locked"] is True
+    assert db.get_first_fp("movie", IDENT, "poster") == "fp1"
+
+
 def test_restore_poster_writes_art(db):
     original = "image://video@smb%3a%2f%2fnas%2fm.mkv"
     _setup(db, "poster", original, "https://image.tmdb.org/t/p/original/a.jpg")
@@ -1141,6 +1290,21 @@ def test_movie_details_says_the_user_moved_it(opened, monkeypatch):
     details.open_details("movie", "7")
     _session, view = opened["shown"][0]
     assert "Left in the set Favourites: you moved it there" in _ids_texts(view)
+
+
+def test_movie_details_after_a_readd_does_not_say_the_user_moved_it(opened, monkeypatch):
+    _with_sets(opened, monkeypatch, setid_of_heat=41)
+    tracker = TrackerDB(opened["db_path"])
+    tracker.upsert_item("movie", "tmdb:949", "Heat", kodi_id=7)
+    tracker.record_set_move("tmdb:949", 5, "Heat Collectie", 40, "2026-11-10")
+    tracker.lock_set_move("tmdb:949")
+    tracker.commit()
+    tracker.close()
+    details.open_details("movie", "7")
+    _session, view = opened["shown"][0]
+    texts = _ids_texts(view)
+    assert "Left in the set Favourites: MetaMender no longer moves this movie" in texts
+    assert "Left in the set Favourites: you moved it there" not in texts
 
 
 def test_movie_details_without_a_move_asks_kodi_nothing_about_sets(opened, monkeypatch):
@@ -1453,7 +1617,7 @@ def test_episode_duplicate_row_is_read_under_its_old_own_key(opened, monkeypatch
         keys = details._read_identity(tracker, details.EPISODE, dict(SHOW_EPISODE), 12, {})
     finally:
         tracker.close()
-    assert keys == (old_own, "tmdb:1/S01E02|" + SHOW_EPISODE["file"], False)
+    assert keys == (old_own, "tmdb:1/S01E02|" + SHOW_EPISODE["file"], details.ENTRY_OWN)
     assert _all_rows(opened["db_path"]) == before
 
 
@@ -1496,18 +1660,57 @@ def test_season_of_a_second_library_copy_reads_its_own_key(opened, monkeypatch):
     tracker.close()
 
 
-def test_season_whose_holder_show_cannot_be_read_shows_the_row(opened, monkeypatch):
+@pytest.mark.parametrize("failure", ["raises", "unlisted"])
+def test_season_whose_holder_show_cannot_be_read_shows_the_row(opened, monkeypatch, failure):
+    """The scan leaves the season unchecked when the holder's show cannot be
+    read or Kodi does not list it: Details shows the row read-only and says
+    why, and changes nothing."""
     _two_library_seasons(opened, monkeypatch)
-    real = opened["shows"]
+    if failure == "raises":
+        real = opened["shows"]
 
-    def shows(tvshowid=None):
-        if tvshowid == 1:
-            raise details.KodiQueryError("no answer")
-        return real(tvshowid)
+        def shows(tvshowid=None):
+            if tvshowid == 1:
+                raise details.KodiQueryError("no answer")
+            return real(tvshowid)
 
-    monkeypatch.setattr(details.kodi, "get_show_ids", shows)
+        monkeypatch.setattr(details.kodi, "get_show_ids", shows)
+    else:
+        del opened["shows"].shows[1]
+    before = _all_rows(opened["db_path"])
 
     details.open_details("season", "31")
 
-    session, _view = opened["shown"][0]
+    session, view = opened["shown"][0]
     assert session.identity == "tmdb:71446/S01"
+    assert ("", _PO_STRINGS[32825]) in view.rows[0].lines
+    assert all(r.actions == () for r in view.rows[1:])
+    assert _all_rows(opened["db_path"]) == before
+
+
+def test_action_when_kodi_cannot_read_the_holders_show_writes_nothing(opened, monkeypatch):
+    """A season press reads the season's show again; Kodi not answering
+    about it is told as not knowing whose the row is, with nothing written
+    and no error trace."""
+    _two_library_seasons(opened, monkeypatch)
+    details.open_details("season", "30")
+    session, view = opened["shown"][0]
+    row = next(r for r in view.rows if r.key == "poster")
+    assert row.actions[0] == "unlock"
+    real = details.kodi.get_item_by_id
+
+    def get_item(mt, i):
+        if mt is details.TVSHOW:
+            raise details.KodiQueryError("no answer")
+        return real(mt, i)
+
+    monkeypatch.setattr(details.kodi, "get_item_by_id", get_item)
+    before = _all_rows(opened["db_path"])
+
+    with patch.object(details.log, "exception") as trace:
+        session.run_action(row, row.actions[0])
+
+    trace.assert_not_called()
+    assert opened["notes"] == [_PO_STRINGS[32825]]
+    assert _all_rows(opened["db_path"]) == before
+    assert opened["calls"]["release"] == 1

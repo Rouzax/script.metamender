@@ -1873,6 +1873,28 @@ def test_unreachable_local_art_is_transient(
 
 @patch("resources.lib.data.kodi.update_item", return_value=True)
 @patch("resources.lib.providers.tmdb.fetch_movie")
+def test_unreachable_art_on_a_field_not_due_is_no_transient(
+        mock_movie, mock_update, tmp_path, kodi_stubs):
+    item = _movie("", recent=True)
+    mock_movie.side_effect = _movie_fetch([])
+    tracker = _make_tracker(tmp_path)
+    libs = _libs(frozenset({"poster"}), _DUTCH)
+    _scan_movies(tracker, libs, [item])           # sampled once, next check in a week
+    item["poster"] = LOCAL_POSTER
+    tracker.start_new_cycle()
+    with patch(_LOCAL_STATE, return_value=UNREACHABLE):
+        stats = _scan_movies(tracker, libs, [item])
+    poster = _fs(tracker, MOVIE, item)["poster"]
+    tracker.close()
+
+    assert stats["transient"] == 0
+    assert poster["last_reason"] == REASON_LOCAL_ART
+    assert poster["fetch_count"] == 1
+    assert mock_movie.call_count == 1
+
+
+@patch("resources.lib.data.kodi.update_item", return_value=True)
+@patch("resources.lib.providers.tmdb.fetch_movie")
 def test_unreachable_final_art_is_left_alone(mock_movie, mock_update, tmp_path, kodi_stubs):
     item = _movie("", recent=False)
     item["premiered"] = "2000-01-01"
@@ -1890,6 +1912,31 @@ def test_unreachable_final_art_is_left_alone(mock_movie, mock_update, tmp_path, 
     assert mock_movie.call_count == 1
     assert after["fetch_count"] == before["fetch_count"] == 1
     assert after["written_value"] == before["written_value"]
+
+
+@patch("resources.lib.data.kodi.update_item", return_value=True)
+@patch("resources.lib.providers.tmdb.fetch_movie")
+def test_transient_refill_records_no_written_fp(mock_movie, mock_update, tmp_path, kodi_stubs):
+    """A refill of a missing local file that the provider could not answer
+    is no real fetch: the kept fingerprint stays what the last write left."""
+    item = _movie("")
+    item["premiered"] = "2000-01-01"
+    mock_movie.side_effect = _movie_fetch([_tmdb(NL_POSTER, "nl")])
+    tracker = _make_tracker(tmp_path)
+    libs = _libs(frozenset({"poster"}), _DUTCH)
+    ident = compute_identity(item, MOVIE)
+    _scan_movies(tracker, libs, [item])
+    before = tracker.get_keep("movie", ident)["poster"]["written_fp"]
+
+    item["poster"] = LOCAL_POSTER
+    tracker.start_new_cycle()
+    mock_movie.side_effect = TransientProviderError("503")
+    _local_scan(tracker, item, MISSING, libs=libs)
+    after = tracker.get_keep("movie", ident)["poster"]["written_fp"]
+    tracker.close()
+
+    assert before is not None
+    assert after == before
 
 
 @patch("resources.lib.data.kodi.update_item", return_value=True)
@@ -1921,6 +1968,76 @@ def test_existing_local_file_checked_weekly(mock_movie, mock_update, tmp_path, k
     mock_update.assert_not_called()
     assert _reason(fs_map, "poster") == REASON_LOCAL_ART
     assert _count(fs_map, "poster") == 0
+
+
+_SHARED_FOLDER = "smb://server/movies/"
+_OTHER_FOLDER = "smb://server/other/"
+
+
+def _folder_movies() -> list[dict]:
+    """Two movies with their posters in one folder, a third elsewhere."""
+    items = []
+    for movie_id, tmdb_id, folder in ((1, "101", _SHARED_FOLDER), (2, "102", _SHARED_FOLDER),
+                                      (3, "103", _OTHER_FOLDER)):
+        item = _make_movie_item(title="Film {}".format(movie_id), tmdb_id=tmdb_id,
+                                movie_id=movie_id)
+        item["file"] = "{}film{}.mkv".format(folder, movie_id)
+        item["poster"] = "{}film{}-poster.jpg".format(folder, movie_id)
+        items.append(item)
+    return items
+
+
+def _rescan_folder_movies(tracker, items, answers: dict[str, str]) -> list[str]:
+    """Scan ``items`` after the first movie's check went stale (the others
+    were checked today); returns the art paths checked."""
+    libs = _libs(frozenset({"poster"}), _DUTCH)
+    with patch(_LOCAL_STATE, return_value=EXISTS):
+        _scan_movies(tracker, libs, items)
+    stale = (date.today() - timedelta(days=8)).isoformat()
+    tracker._conn.execute("UPDATE art_checks SET checked_on = ? WHERE identity = ?",
+                          (stale, compute_identity(items[0], MOVIE)))
+    tracker.commit()
+    tracker.start_new_cycle()
+    with patch(_LOCAL_STATE, side_effect=lambda path, _media: answers[path]) as check:
+        _scan_movies(tracker, libs, items)
+    return [c.args[0] for c in check.call_args_list]
+
+
+@pytest.mark.parametrize("sep", ["/", "\\"])
+@patch("resources.lib.data.kodi.update_item", return_value=True)
+@patch("resources.lib.providers.tmdb.fetch_movie")
+def test_missing_local_art_checks_its_folder_at_once(
+        mock_movie, mock_update, tmp_path, kodi_stubs, sep):
+    mock_movie.side_effect = _movie_fetch([_tmdb(NL_POSTER, "nl")])
+    items = _folder_movies()
+    if sep == "\\":
+        for item in items:
+            item["poster"] = item["poster"].replace("smb://server/", "D:\\").replace("/", "\\")
+    tracker = _make_tracker(tmp_path)
+    paths = [item["poster"] for item in items]
+    checked = _rescan_folder_movies(
+        tracker, items, {paths[0]: MISSING, paths[1]: MISSING, paths[2]: EXISTS})
+    tracker.close()
+
+    # The third movie's folder keeps its recent check.
+    assert checked == paths[:2]
+    written = {c.args[0]: c.kwargs.get("poster") for c in mock_update.call_args_list}
+    assert written.get(2) == NL_POSTER
+
+
+@patch("resources.lib.data.kodi.update_item", return_value=True)
+@patch("resources.lib.providers.tmdb.fetch_movie")
+def test_unreachable_local_art_leaves_its_folder_recently_checked(
+        mock_movie, mock_update, tmp_path, kodi_stubs):
+    mock_movie.side_effect = _movie_fetch([])
+    items = _folder_movies()
+    tracker = _make_tracker(tmp_path)
+    paths = [item["poster"] for item in items]
+    checked = _rescan_folder_movies(
+        tracker, items, {paths[0]: UNREACHABLE, paths[1]: MISSING, paths[2]: MISSING})
+    tracker.close()
+
+    assert checked == paths[:1]
 
 
 @patch("resources.lib.data.kodi.update_item", return_value=True)

@@ -311,6 +311,18 @@ def test_changed_identity_refused(db):
     assert db.get_keep("movie", "Heat (1995)") == {}
 
 
+@pytest.mark.parametrize("entry", [details.ENTRY_SECOND, details.ENTRY_UNDECIDED])
+def test_an_entry_that_may_not_own_the_row_is_refused_at_save(db, monkeypatch, entry):
+    """Between open and the press Kodi stopped answering about the row's
+    holder, or the item became a second entry: the pick writes nothing."""
+    monkeypatch.setattr(artchoice.details, "_read_identity",
+                        lambda *args, **kwargs: (IDENT, IDENT, entry))
+    result, upd = _pick(db)
+    assert result == artchoice.CHANGED
+    upd.assert_not_called()
+    assert "poster" not in db.get_keep("movie", IDENT)
+
+
 def test_item_gone_refused(db):
     with patch.object(artchoice.kodi, "get_item_by_id", return_value=None), \
             patch.object(artchoice.kodi, "update_item") as upd:
@@ -511,7 +523,7 @@ _PICK_STRINGS = {
     32573: "{} ({} votes)", 32624: "{} · {}", 32789: "Listed twice",
     32798: "image changed", 32799: "not saved", 32800: "Kodi refused",
     32801: "cannot be used", 32803: "No images", 32805: "no ids", 32814: "{} images from {}",
-    32818: "went wrong", 32819: "not tracked",
+    32818: "went wrong", 32819: "not tracked", 32825: "Undecided",
 }
 POSTER_ROW = DetailRow("poster", "Poster", "art", "", "Poster", [("", "x")],
                        ("choose",), image=NOW)
@@ -754,7 +766,7 @@ def test_an_item_without_ids_fetches_nothing(picker):
 
 def test_an_item_without_a_tracker_key_is_refused_at_open(picker, monkeypatch):
     monkeypatch.setattr(artchoice.details, "_read_identity",
-                        lambda *args, **kwargs: ("", "", False))
+                        lambda *args, **kwargs: ("", "", details.ENTRY_OWN))
     assert _choose() == artchoice.NO_IDENTITY
     assert picker["fetches"] == [] and picker["windows"] == []
     assert picker["notes"] == ["not tracked"]
@@ -892,10 +904,26 @@ def test_a_set_the_scan_leaves_alone_has_no_pick(picker, monkeypatch):
 
 def test_a_second_kodi_entry_is_refused_at_open(picker, monkeypatch):
     monkeypatch.setattr(artchoice.details, "_read_identity",
-                        lambda *args, **kwargs: (IDENT, IDENT, True))
+                        lambda *args, **kwargs: (IDENT, IDENT, details.ENTRY_SECOND))
     assert _choose() == artchoice.NO_IDENTITY
     assert picker["fetches"] == [] and picker["windows"] == []
     assert picker["notes"] == ["Listed twice"]
+
+
+def test_an_undecided_entry_is_refused_at_open(picker, monkeypatch):
+    monkeypatch.setattr(artchoice.details, "_read_identity",
+                        lambda *args, **kwargs: (IDENT, IDENT, details.ENTRY_UNDECIDED))
+    assert _choose() == artchoice.NO_IDENTITY
+    assert picker["fetches"] == [] and picker["windows"] == []
+    assert picker["notes"] == ["Undecided"]
+
+
+def test_an_unknown_entry_state_is_refused_at_open(picker, monkeypatch):
+    monkeypatch.setattr(artchoice.details, "_read_identity",
+                        lambda *args, **kwargs: (IDENT, IDENT, "third"))
+    assert _choose() == artchoice.NO_IDENTITY
+    assert picker["fetches"] == [] and picker["windows"] == []
+    assert picker["notes"] == ["Undecided"]
 
 
 def test_a_gone_item_is_refused_at_open(picker):

@@ -403,6 +403,14 @@ def _plan(values, item, nfo_managed=False, fs_map=None):
 
 
 class TestPlanWrites:
+    def test_written_fps_make_an_nfo_field_writable(self):
+        out = _plan_writes({"plot": "B"}, {"plot": "A"}, True, {}, "id",
+                           written_fps={"plot": fingerprint("A")})
+        assert out == ({"plot": "B"}, set())
+
+    def test_nfo_field_without_written_fps_stays_protected(self):
+        assert _plan_writes({"plot": "B"}, {"plot": "A"}, True, {}, "id") == ({}, set())
+
     def test_episode_title_replaces_placeholder(self):
         to_write, _ = _plan({"title": "Real Title"}, {"title": "Episode 1"})
         assert to_write["title"] == "Real Title"
@@ -3548,23 +3556,59 @@ class TestShowWithCompleteIdsIsChecked:
         assert row["ids_checked"] is None
 
     @patch("resources.lib.data.kodi.update_item", return_value=True)
+    @patch("resources.lib.providers.tmdb.fetch_season")
     @patch("resources.lib.providers.tmdb.fetch_tvshow", return_value=None)
     def test_idless_episode_of_such_show_is_matched_by_number(
-        self, mock_tmdb, mock_update, tmp_path, kodi_stubs
+        self, mock_tmdb, mock_season, mock_update, tmp_path, kodi_stubs
     ):
         from resources.lib.engine.ids import _show_checked
         from resources.lib.engine.scanctx import _ScanCtx
 
-        item = _make_tvshow_item()
-        item["uniqueid"] = {"tmdb": "99999", "tvdb": "80767"}
+        item = _make_tvshow_item(tmdb_id="55555")
+        item["uniqueid"] = {"tmdb": "55555", "tvdb": "80767"}
         tracker = _make_tracker(tmp_path)
         self._scan_show(tracker, item)
         checked = tracker.get_checked_show_ids()
-        tracker.close()
 
         ctx = MagicMock(spec=_ScanCtx)
         ctx.checked_shows = checked
         assert _show_checked(ctx, {"tvshowid": 10})
+
+        ep = _make_episode_item(title="Pilot")
+        ep["uniqueid"] = {"tvmaze": "1"}
+        ep["firstaired"] = "2025-01-15"
+        mock_season.return_value = [_tmdb_episode_data(plot="Matched plot")]
+        tracker.start_new_cycle()
+        set_kodi_shows({10: "55555"})
+        with patch("resources.lib.data.kodi.get_all_items", return_value=[ep]):
+            run_scan(
+                EPISODE, tracker, _libs(frozenset({"plot"})),
+                "fake_key", _make_settings(),
+            )
+        row = tracker.get_item("episode", "tmdb:55555/S01E01")
+        tracker.close()
+        assert row["number_matched"] == 1
+
+    @pytest.mark.parametrize("failed, expected", [(True, None), (False, "2026-12-14")])
+    def test_failed_lookup_with_complete_ids_records_nothing(
+        self, failed, expected, tmp_path, kodi_stubs
+    ):
+        """No scan reaches a show with both ids and a failed lookup today;
+        this pins that the failure guard comes before the complete-ids rule."""
+        from resources.lib.engine.ids import _finish_lookups, _Ids
+        from resources.lib.engine.scanctx import _ScanCtx
+
+        tracker = _make_tracker(tmp_path)
+        tracker.upsert_item("tvshow", "tmdb:99999", kodi_id=10, tmdb_id="99999")
+        ctx = MagicMock(spec=_ScanCtx)
+        ctx.media_type = TVSHOW
+        ctx.tracker = tracker
+        ids = _Ids("99999", None, "80767", True)
+        ids.lookup_failed = failed
+        _finish_lookups(ctx, "tmdb:99999", ids, "2026-12-14")
+        row = tracker.get_item("tvshow", "tmdb:99999")
+        tracker.close()
+        assert row["ids_checked"] == expected
 
 
 class TestFoundEpisodeSeason:
@@ -3852,7 +3896,39 @@ class TestNfoProtection:
         assert stats["unreachable"] == 0
         # The climb is bounded by the item's library folder (_libs' one
         # library covers every smb:// path).
-        _mock_gone.assert_called_once_with(item["file"], root="smb://")
+        _mock_gone.assert_called_once_with(item["file"], root="smb://", verdicts={})
+
+    @patch("resources.lib.data.kodi.update_item", return_value=True)
+    @patch("resources.lib.providers.tmdb.fetch_movie")
+    def test_deleted_folder_is_read_once_per_scan(
+        self, mock_fetch, mock_update, tmp_path, kodi_stubs, monkeypatch,
+    ):
+        """Two movies of one deleted folder are both gone, from one listing
+        of the folder above them."""
+        from resources.lib.data import nfo
+        vfs = kodi_stubs["xbmcvfs"]
+        vfs.exists.side_effect = lambda p: (
+            os.path.isdir(p) if p.endswith(os.sep) else os.path.isfile(p))
+        monkeypatch.setattr(nfo, "xbmcvfs", vfs)
+        monkeypatch.setattr("resources.lib.engine.scan.nfo_state", nfo.nfo_state)
+        movies = tmp_path / "Movies"
+        (movies / "Other").mkdir(parents=True)
+        (movies / "Other" / "other.mkv").write_text("x")
+        items = []
+        for movie_id, name in ((1, "a.mkv"), (2, "b.mkv")):
+            item = _make_movie_item(tmdb_id=str(movie_id), movie_id=movie_id)
+            item["file"] = str(movies / "Saga" / name)
+            items.append(item)
+        tracker = _make_tracker(tmp_path)
+        stats = run_scan(
+            MOVIE, tracker, one_library(frozenset({"plot"}), path=str(tmp_path) + os.sep),
+            "k", _make_settings(), items=items,
+        )
+        tracker.close()
+
+        assert stats["gone"] == 2 and stats["unreachable"] == 0
+        assert not mock_fetch.called and not mock_update.called
+        assert vfs.listdir.call_count == 1
 
     @pytest.mark.parametrize("media_type", [TVSHOW, SEASON])
     @patch("resources.lib.data.kodi.update_item", return_value=True)
@@ -4059,6 +4135,40 @@ class TestNfoProtection:
         assert _written(mock_update, "tagline") is None
         assert fs["plot"]["written_value"] == fingerprint("A plot")
         assert fs["tagline"]["written_value"] is None
+
+    @patch("resources.lib.engine.scan.nfo_state", return_value=NFO)
+    @patch("resources.lib.data.kodi.update_item", return_value=True)
+    @patch("resources.lib.providers.tmdb.fetch_movie")
+    def test_nfo_own_plot_refreshed_after_reset_tracker(
+            self, mock_fetch, mock_update, _mock_nfo, tmp_path, kodi_stubs):
+        mock_fetch.return_value = _tmdb_movie_response(plot="Een mooie film")
+        tracker = _make_tracker(tmp_path)
+        run_scan(MOVIE, tracker, _libs(frozenset({"plot"})), "k", _make_settings(),
+                 items=[_make_movie_item(plot="")])
+        mock_update.reset_mock()
+        tracker.clear_field_status()
+        tracker.start_new_cycle()
+        mock_fetch.return_value = _tmdb_movie_response(plot="Een betere film")
+        run_scan(MOVIE, tracker, _libs(frozenset({"plot"})), "k", _make_settings(),
+                 items=[_make_movie_item(plot="Een mooie film")])
+        tracker.close()
+        assert _written(mock_update, "plot") == "Een betere film"
+
+    @patch("resources.lib.engine.scan.nfo_state", return_value=NFO)
+    @patch("resources.lib.data.kodi.update_item", return_value=True)
+    @patch("resources.lib.providers.tmdb.fetch_movie")
+    def test_nfo_plot_never_written_stays_protected_after_reset_tracker(
+            self, mock_fetch, mock_update, _mock_nfo, tmp_path, kodi_stubs):
+        mock_fetch.return_value = _tmdb_movie_response(plot="Een mooie film")
+        tracker = _make_tracker(tmp_path)
+        run_scan(MOVIE, tracker, _libs(frozenset({"plot"})), "k", _make_settings(),
+                 items=[_make_movie_item(plot="Uit de NFO")])
+        tracker.clear_field_status()
+        tracker.start_new_cycle()
+        run_scan(MOVIE, tracker, _libs(frozenset({"plot"})), "k", _make_settings(),
+                 items=[_make_movie_item(plot="Uit de NFO")])
+        tracker.close()
+        assert _written(mock_update, "plot") is None
 
 
 class TestSourceFromWrittenValue:
@@ -7012,6 +7122,21 @@ class TestCertificationReviewFixes:
         tracker.close()
         assert _written(upd, "mpaa") is None and calls == [] and gate.requests == 0
         assert (row["fetch_count"], row["from_fallback"]) == (1, 0)  # answered, final
+
+    def test_nfo_own_certification_replaced_after_reset_tracker(self, tmp_path, kodi_stubs,
+                                                                monkeypatch):
+        from resources.lib.engine.scan import kodi_form
+
+        self._helper._fake_sites(monkeypatch)
+        item = _make_movie_item()
+        item["mpaa"] = "Rated PG-13"
+        tracker = _make_tracker(tmp_path)
+        tracker.set_written_fp("movie", compute_identity(item, MOVIE), "mpaa",
+                               fingerprint(kodi_form("Rated PG-13")))
+        tracker.commit()
+        upd, _s, _g = self._helper._scan(tracker, item, {"NL": "12"}, nfo=True)
+        tracker.close()
+        assert _written(upd, "mpaa") == "NL:12"
 
     def test_nfo_blank_certification_is_filled(self, tmp_path, kodi_stubs, monkeypatch):
         self._helper._fake_sites(monkeypatch)

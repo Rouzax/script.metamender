@@ -217,12 +217,12 @@ class StructuredLogger:
 
     File lifecycle:
         ``start_scan_log()`` opens a new timestamped file for one scan (or
-        one Update now) and ``stop_scan_log()`` closes it; files beyond
-        older than LOG_KEEP_DAYS or beyond the newest LOG_MAX_FILES are removed
-        when a new one opens. Between them, lines
-        go to the activity log ``metamender.log``, which every process
-        (service, wizard, context actions) appends to and which rotates at
-        LOG_ACTIVITY_MAX_BYTES, keeping LOG_ACTIVITY_ROTATED older copies.
+        one Update now) and ``stop_scan_log()`` closes it. When a new one
+        opens, scan logs older than LOG_KEEP_DAYS, and any beyond the newest
+        LOG_MAX_FILES, are removed. Between scans, lines go to the activity
+        log ``metamender.log``, which every process (service, wizard, context
+        actions) appends to and which rotates at LOG_ACTIVITY_MAX_BYTES,
+        keeping LOG_ACTIVITY_ROTATED older copies.
 
     Thread Safety:
         All file operations protected by threading.Lock().
@@ -286,8 +286,9 @@ class StructuredLogger:
     def start_scan_log(cls) -> str | None:
         """Open a new timestamped log file for this scan.
 
-        Cleans up files older than LOG_KEEP_DAYS or beyond LOG_MAX_FILES. Returns the file path
-        or None if logging is disabled or the directory is unavailable.
+        Removes scan logs older than LOG_KEEP_DAYS and any beyond the newest
+        LOG_MAX_FILES. Returns the file path, or None if logging is disabled
+        or the directory is unavailable.
         """
         with cls._lock:
             if not cls._debug_enabled or cls._log_dir is None:

@@ -12,6 +12,7 @@ from resources.lib.data.media_types import EPISODE, MOVIE, SEASON, TVSHOW
 from resources.lib.engine import scan
 from resources.lib.engine.scan import _hold_while_browsing, run_scan
 from resources.lib.service import daemon, stopscan
+from tests.conftest import HomeWindow
 from tests.test_daemon import _AbortMonitor, _lib
 from tests.test_scan import (  # noqa: F401 - the autouse fixture keeps providers and NFO checks offline
     _libs,
@@ -20,20 +21,6 @@ from tests.test_scan import (  # noqa: F401 - the autouse fixture keeps provider
     _mock_secondary_providers,
     _tmdb_movie_response,
 )
-
-
-class _Window:
-    def __init__(self) -> None:
-        self.props: dict[str, str] = {}
-
-    def getProperty(self, name: str) -> str:
-        return self.props.get(name, "")
-
-    def setProperty(self, name: str, value: str) -> None:
-        self.props[name] = value
-
-    def clearProperty(self, name: str) -> None:
-        self.props.pop(name, None)
 
 
 class _Monitor:
@@ -51,7 +38,7 @@ class _Monitor:
 @pytest.fixture
 def window():
     """The home window the stop request lives on, for the scan and the service."""
-    win = _Window()
+    win = HomeWindow()
     with patch.object(stopscan.xbmcgui, "Window", return_value=win), \
          patch.object(scan.xbmcgui, "Window", return_value=win):
         yield win
@@ -77,7 +64,7 @@ def _scan(tmp_path, window, reset=False):
 
 
 def test_a_requested_stop_ends_the_scan_before_the_next_item(tmp_path, kodi_stubs):
-    window = _Window()
+    window = HomeWindow()
     window.setProperty(STOP_SCAN_PROPERTY, "1")
     stats, update = _scan(tmp_path, window)
     update.assert_not_called()
@@ -86,13 +73,13 @@ def test_a_requested_stop_ends_the_scan_before_the_next_item(tmp_path, kodi_stub
 
 
 def test_a_scan_without_a_stop_request_runs(tmp_path, kodi_stubs):
-    stats, update = _scan(tmp_path, _Window())
+    stats, update = _scan(tmp_path, HomeWindow())
     assert update.call_count == 1
     assert not stats["stopped"] and not stats["aborted"]
 
 
 def test_update_now_ignores_a_stop_request(tmp_path, kodi_stubs):
-    window = _Window()
+    window = HomeWindow()
     window.setProperty(STOP_SCAN_PROPERTY, "1")
     stats, update = _scan(tmp_path, window, reset=True)
     assert update.call_count == 1
@@ -100,7 +87,7 @@ def test_update_now_ignores_a_stop_request(tmp_path, kodi_stubs):
 
 
 def test_a_stop_ends_a_browsing_hold():
-    window = _Window()
+    window = HomeWindow()
     monitor = _Monitor()
     calls = {"n": 0}
 
@@ -118,7 +105,7 @@ def test_a_stop_ends_a_browsing_hold():
 
 
 def test_request_and_clear_stop():
-    window = _Window()
+    window = HomeWindow()
     with patch.object(stopscan.xbmcgui, "Window", return_value=window):
         assert not stopscan.stop_requested()
         stopscan.request_stop()

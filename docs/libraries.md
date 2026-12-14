@@ -423,7 +423,11 @@ To fill the art straight away, delete the files and then open MetaMender
 from **Add-ons > Program add-ons > MetaMender** to run a manual scan.
 Otherwise the background scans find the deleted files within about a week:
 they check whether a local art file still exists once a week, not at every
-scan. **Update now** on a movie, movie set, show, season or episode also
+scan. As soon as a scan finds one file missing, it checks the local art
+files in the same folder that it reaches after that one straight away, so
+files deleted together, such as all the episode thumbs of a season folder,
+are mostly filled in one scan; any it had already passed are checked at
+their weekly date. **Update now** on a movie, movie set, show, season or episode also
 checks its files straight away.
 
 Only the art types ticked for the library are checked:
@@ -617,9 +621,10 @@ A movie is added when:
 - it is in an included library and folder with **Movie sets** ticked;
 - TMDB lists it in a collection. MetaMender asks TMDB once per movie and
   keeps the answer. When TMDB said the movie is in no collection,
-  MetaMender asks again once that answer is 180 days old, so a movie that
-  gets a collection later, for example when a sequel comes out, still
-  joins it.
+  MetaMender asks again once that answer is six to seven months old (180
+  to 209 days, spread per movie so the questions do not all come in one
+  scan), so a movie that gets a collection later, for example when a
+  sequel comes out, still joins it.
 
 Where the movie goes:
 

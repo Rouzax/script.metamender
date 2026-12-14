@@ -140,16 +140,17 @@ def _reread_keys(
     tracker: TrackerDB, opened: Opened, item: dict[str, Any]
 ) -> Optional[tuple[str, str]]:
     """The item's two keys found again the way DetailsSession.load finds
-    them; None when the set is gone or the item is now a second Kodi entry
-    whose rows belong to the other entry (Details offers no pick there)."""
+    them; None when the set is gone or the rows may not be the item's: a
+    second Kodi entry whose rows belong to the other entry, or Kodi could
+    not say whose they are (Details offers no pick there)."""
     if opened.media_type is SET:
         return details._enrich_set(tracker, details._load_libraries(), item, opened.kodi_id)
     show_contexts: dict[int, ShowContext] = {}
     if opened.media_type is SEASON:
         show_contexts = details._enrich_season(tracker, item)
-    identity, scan_identity, second_entry = details._read_identity(
+    identity, scan_identity, entry = details._read_identity(
         tracker, opened.media_type, item, opened.kodi_id, show_contexts, with_age=False)
-    if second_entry:
+    if entry != details.ENTRY_OWN:
         return None
     return identity, scan_identity
 
@@ -293,8 +294,6 @@ _OUTCOME_MESSAGES = {
 _FAILED_MESSAGE = 32818
 _LOOKING_UP = 32797
 _ITEM_NOT_FOUND = 32345
-# Kodi lists the file twice and MetaMender manages the other entry.
-_SECOND_ENTRY = 32789
 
 
 class _Slot(NamedTuple):
@@ -358,10 +357,11 @@ def _gather(media_type: MediaType, kodi_id: int, field: str) -> Union[_Slot, _Re
                 return _Refusal(CHANGED, _ITEM_NOT_FOUND)
             identity, scan_identity = keys
         else:
-            identity, scan_identity, second_entry = details._read_identity(
+            identity, scan_identity, entry = details._read_identity(
                 tracker, media_type, item, kodi_id, show_contexts, with_age=False)
-            if second_entry:
-                return _Refusal(NO_IDENTITY, _SECOND_ENTRY)
+            if entry != details.ENTRY_OWN:
+                return _Refusal(NO_IDENTITY, details.ENTRY_MESSAGES.get(
+                    entry, details.ENTRY_MESSAGES[details.ENTRY_UNDECIDED]))
         if not identity:
             return _Refusal(NO_IDENTITY, _OUTCOME_MESSAGES[NO_IDENTITY])
         tracked = tracker.get_item(media_type.name, identity)

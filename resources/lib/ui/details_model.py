@@ -73,7 +73,12 @@ from resources.lib.engine.sets import (
     LEFT_SHARED,
     LEFT_TIE_LIBRARY,
 )
-from resources.lib.service.details import can_restore
+from resources.lib.service.details import (
+    ENTRY_MESSAGES,
+    ENTRY_OWN,
+    ENTRY_UNDECIDED,
+    can_restore,
+)
 from resources.lib.ui.field_labels import FIELD_LABELS
 from resources.lib.utils import is_empty, lang, remove_suffix
 
@@ -178,11 +183,14 @@ _SET_LEFT_ALONE = {
 _MOVED_HERE = 32771
 _MOVED_BY_METAMENDER = 32772
 _MOVED_BY_YOU = 32773
+# A movie Kodi re-added (a refresh) after the user's move was locked.
+_LEFT_IN_SET = 32824
+# The no-collection and no-majority reasons while TMDB was not asked about
+# every counted movie: the scan will ask, so nothing is decided yet.
+_SET_NOT_ASKED = 32823
 # The same for a movie that was in no set: MetaMender added it.
 _ADDED_HERE = 32786
 _ADDED_BY_METAMENDER = 32785
-# A second Kodi entry for a file whose other entry holds the item's row.
-_SECOND_ENTRY = 32789
 
 
 @dataclass
@@ -379,6 +387,8 @@ def _field_row(
             why = _SETTLED_NOTHING
         if reason == REASON_NFO:
             hint = lang(32549)
+        elif reason == REASON_SET_FOLDER:
+            hint = lang(32822)
         elif settled:
             hint = lang(32547)
         else:
@@ -493,13 +503,16 @@ def _tvmaze_only(item: dict[str, Any]) -> bool:
 def _set_ids_lines(item: dict[str, Any], row: dict[str, Any]) -> list[tuple[str, str]]:
     """A movie set's Ids lines. The details session puts on the item what
     the set planning says of it: ``collection_id``, ``set_reason`` with
-    ``set_reason_name`` (the library or set its text names) and
+    ``set_reason_name`` (the library or set its text names),
+    ``set_unasked`` (TMDB was not asked about every counted movie) and
     ``set_moves`` (title, from_name, moved_on of each movie moved in)."""
     lines: list[tuple[str, str]] = []
     collection = item.get("collection_id") or row.get("tmdb_id")
     if collection:
         lines.append((lang(_COLLECTION), str(collection)))
     reason = _SET_LEFT_ALONE.get(str(item.get("set_reason") or ""))
+    if reason and item.get("set_unasked"):
+        reason = _SET_NOT_ASKED
     if reason:
         lines.append(("", lang(reason).format(item.get("set_reason_name") or "")))
     for move in item.get("set_moves") or ():
@@ -514,7 +527,11 @@ def _set_ids_lines(item: dict[str, Any], row: dict[str, Any]) -> list[tuple[str,
 def _movie_move_line(move: dict[str, Any]) -> tuple[str, str]:
     """A movie's set move, as the details session puts it on the item
     (``set_move``): moved or added by MetaMender, or since put in ``set`` by
-    the user. An empty ``from_name`` means the movie was in no set."""
+    the user. An empty ``from_name`` means the movie was in no set.
+    ``readded`` marks a user move recorded for an earlier Kodi movie of the
+    same file: the movie is in ``set`` and MetaMender no longer moves it."""
+    if move.get("user") and move.get("readded"):
+        return "", lang(_LEFT_IN_SET).format(move.get("set") or "")
     if move.get("user"):
         return "", lang(_MOVED_BY_YOU).format(move.get("set") or "")
     moved_on = long_date(move.get("moved_on"))
@@ -627,7 +644,7 @@ def build_rows(
     managed: Iterable[str] | None = None,
     cert_country_missing: bool = False,
     threshold_days: int = DEFAULT_THRESHOLD_DAYS,
-    second_entry: bool = False,
+    entry: str = ENTRY_OWN,
 ) -> list[DetailRow]:
     """The Ids entry, then the fields grouped updated, left as it is and
     waiting, each group in the scan's field order (sorted by name).
@@ -640,9 +657,12 @@ def build_rows(
     age rating country is set up.
     ``threshold_days`` is the stale_threshold_days setting, which decides
     when a field is settled. Rating and votes are one "Rating" row.
-    ``second_entry``: Kodi lists the item's file twice and the rows belong to
-    the other entry, so the Ids entry says so and no row has an action: a
-    Restore, Lock or picked image here would act on the other entry's row.
+    ``entry`` says whose the rows are (details._read_identity): ENTRY_OWN
+    the item's own; ENTRY_SECOND another Kodi entry for the same file holds
+    them; ENTRY_UNDECIDED Kodi could not say, as the scan leaves the item
+    unchecked. For any but the item's own the Ids entry says so and no row
+    has an action: a Restore, Lock or picked image here could act on
+    another entry's row.
     """
     names = sorted(set(fields if fields is not None else media_type.backfill_fields))
     managed_set = set(managed) if managed is not None else set(names)
@@ -660,9 +680,9 @@ def build_rows(
         for f in names
     ]
     ids = _ids_row(media_type, item, item_row)
-    if second_entry:
+    if entry != ENTRY_OWN:
         rows = [replace(r, actions=()) for r in rows]
-        ids.lines.insert(0, ("", lang(_SECOND_ENTRY)))
+        ids.lines.insert(0, ("", lang(ENTRY_MESSAGES.get(entry, ENTRY_MESSAGES[ENTRY_UNDECIDED]))))
     ordered = [ids]
     for group in GROUP_HEADINGS:
         ordered.extend(r for r in rows if r.group == group)

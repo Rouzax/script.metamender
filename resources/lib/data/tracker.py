@@ -1291,9 +1291,10 @@ class TrackerDB:
                 media_type=media_type, identity=identity, field=field,
             )
 
-    def forget_first_fp(self, media_type: str, identity: str, field: str) -> None:
+    def forget_first_fp(self, media_type: str, identity: str, field: str) -> bool:
         """Forget the first-seen art of a slot (no commit), so the next scan
-        takes the URL it finds as first seen."""
+        takes the URL it finds as first seen. False when the write failed;
+        a slot with no row counts as forgotten."""
         try:
             self._conn.execute(
                 "DELETE FROM art_seen WHERE media_type = ? AND identity = ? AND field = ?",
@@ -1304,6 +1305,8 @@ class TrackerDB:
                 "Failed to forget first-seen art", event="tracker.error",
                 media_type=media_type, identity=identity, field=field,
             )
+            return False
+        return True
 
     # ------------------------------------------------------------------
     # Local art existence checks

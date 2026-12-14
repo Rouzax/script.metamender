@@ -12,8 +12,8 @@ import pytest
 
 from resources.lib.data.identity import compute_identity
 from resources.lib.data.media_types import MOVIE
-from resources.lib.data.nfo import NFO
-from resources.lib.data.tracker import REASON_CHANGED_OUTSIDE
+from resources.lib.data.nfo import NFO, UNREACHABLE
+from resources.lib.data.tracker import REASON_CHANGED_OUTSIDE, REASON_UNCHECKED
 from resources.lib.engine.art import Poster
 from resources.lib.engine.protect import fingerprint
 from resources.lib.engine.resolve import slot_fingerprint
@@ -123,6 +123,30 @@ def test_readd_does_not_lock_scraper_art(mock_fetch, mock_update, tmp_path, kodi
 
 @patch("resources.lib.data.kodi.update_item", return_value=True)
 @patch("resources.lib.providers.tmdb.fetch_movie")
+def test_readd_rebaselines_art_while_the_share_is_unreachable(
+    mock_fetch, mock_update, tmp_path, kodi_stubs
+):
+    mock_fetch.side_effect = _fetch()
+    tracker = _make_tracker(tmp_path)
+    _scan(tracker, OTHER_ART, _movie(OLD_ID, young=True, keyart=SCRAPER_KEYART))
+    assert _writes(mock_update, OLD_ID)["keyart"] == OUR_KEYART
+
+    with patch("resources.lib.engine.scan.nfo_state", return_value=UNREACHABLE), \
+            patch("resources.lib.engine.scan.media_gone", return_value=False):
+        stats = _scan(tracker, OTHER_ART,
+                      _movie(NEW_ID, young=True, keyart=RESCRAPED_KEYART))
+    locked = tracker.locked_fields("movie", _IDENTITY)
+    first = tracker.get_first_fp("movie", _IDENTITY, "keyart")
+    tracker.close()
+
+    assert first == fingerprint(RESCRAPED_KEYART)
+    assert "keyart" not in locked
+    assert _writes(mock_update, NEW_ID) == {}
+    assert stats["unreachable"] == 1
+
+
+@patch("resources.lib.data.kodi.update_item", return_value=True)
+@patch("resources.lib.providers.tmdb.fetch_movie")
 def test_readd_rewrites_metamender_values_in_the_same_scan(
     mock_fetch, mock_update, tmp_path, kodi_stubs
 ):
@@ -216,6 +240,10 @@ def test_readd_transient_records_nothing(mock_fetch, mock_update, tmp_path, kodi
 
     assert _writes(mock_update, NEW_ID) == {}
     assert stats["transient"] == 2
+    # The two due fields record that nothing was answered; the field that was
+    # not due is left as it was.
+    assert after["country"]["last_reason"] == after["runtime"]["last_reason"] == REASON_UNCHECKED
+    assert after["studio"]["last_reason"] == rows["studio"]["last_reason"]
     for f in DETAILS:
         for key in ("fetch_count", "fetched_at", "next_retry", "written_value", "source"):
             assert after[f].get(key) == rows[f].get(key), (f, key)

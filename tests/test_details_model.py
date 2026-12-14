@@ -545,8 +545,27 @@ def test_thumb_has_no_choose():
 def test_second_entry_rows_have_no_actions():
     item = {"title": "T", "poster": _POSTER, "fanart": _POSTER}
     rows = build_rows(MOVIE, item, {}, {}, {}, TODAY, fields=["poster", "fanart", "plot"],
-                      second_entry=True)
+                      entry="second")
     assert [r.actions for r in rows] == [()] * len(rows)
+    assert rows[0].lines[0] == ("", _STRINGS[32789])
+
+
+def test_undecided_entry_rows_have_no_actions():
+    item = {"title": "T", "poster": _POSTER, "fanart": _POSTER}
+    rows = build_rows(MOVIE, item, {}, {}, {}, TODAY, fields=["poster", "fanart", "plot"],
+                      entry="undecided")
+    assert [r.actions for r in rows] == [()] * len(rows)
+    assert rows[0].lines[0] == ("", _STRINGS[32825])
+
+
+def test_an_unknown_entry_state_strips_the_actions():
+    """Only the item's own rows offer actions: a state build_rows does not
+    know fails closed, as if Kodi could not say whose the rows are."""
+    item = {"title": "T", "poster": _POSTER, "fanart": _POSTER}
+    rows = build_rows(MOVIE, item, {}, {}, {}, TODAY, fields=["poster", "fanart", "plot"],
+                      entry="third")
+    assert [r.actions for r in rows] == [()] * len(rows)
+    assert rows[0].lines[0] == ("", _STRINGS[32825])
 
 
 def test_chosen_by_you_label():
@@ -559,12 +578,19 @@ def test_chosen_by_you_label():
                                     "Dutch") == "TMDB (chosen by you)"
 
 
+def test_details_source_of_textless_key_art():
+    row = _art_rows({"keyart": "https://image.tmdb.org/t/p/original/k.jpg"},
+                    fs={"source": "tmdb:textless"}, media_type=MOVIE, field="keyart")
+    assert dict(row.lines)["From"] == "TMDB"
+
+
 def test_art_row_carries_image():
     row = _art_rows({"poster": _POSTER}, media_type=MOVIE, field="poster")
     assert row.image == _POSTER
     empty = _art_rows({"poster": ""}, media_type=MOVIE, field="poster")
     assert empty.image == ""
     assert _by_key(_rows())["plot"].image == ""
+
 
 def test_a_field_the_scan_does_not_manage_offers_no_keep():
     rows = _by_key(_rows(managed=["plot", "rating", "votes", "runtime", "firstaired",
@@ -762,6 +788,23 @@ def test_set_ids_row_says_why_a_set_is_left_alone(reason, name, text):
     assert ("", text) in ids.lines
 
 
+@pytest.mark.parametrize("reason", ["no_collection", "no_majority"])
+def test_set_ids_row_says_when_tmdb_was_not_asked_about_every_movie(reason):
+    ids = _set_ids(set_reason=reason, set_unasked=True)
+    assert ("", ("Left alone for now: MetaMender has not yet asked TMDB about all of "
+                 "its movies")) in ids.lines
+    assert not any("has no collection" in text or "no TMDB collection holds" in text
+                   for _key, text in ids.lines)
+
+
+def test_movie_ids_row_says_a_readded_movie_is_no_longer_moved():
+    item = {"movieid": 7, "title": "Heat", "plot": "", "poster": "",
+            "set_move": {"user": True, "readded": True, "set": "Favourites"}}
+    rows = build_rows(MOVIE, item, {"tmdb_id": "949"}, {}, {}, TODAY)
+    ids = next(r for r in rows if r.key == "ids")
+    assert ("", "Left in the set Favourites: MetaMender no longer moves this movie") in ids.lines
+
+
 def test_set_ids_row_names_its_collection_and_lists_moves():
     ids = _set_ids(collection_id="1001", set_moves=[
         {"title": "Heat", "from_name": "Heat Collectie", "moved_on": "2026-11-10"},
@@ -810,6 +853,18 @@ def test_set_name_kept_for_the_set_information_folder():
     title = _by_key(build_rows(SET, item, {"tmdb_id": "1001"}, fs_map, {}, TODAY))["title"]
     assert title.group == "left"
     assert dict(title.lines)["Why"] == "Named after your movie set information folder"
+    assert title.hint == "set folder"
+
+
+def test_set_name_from_the_folder_keeps_its_hint_once_settled():
+    # An old set whose folder name was sampled once is FINAL; the hint still
+    # says where the name came from.
+    item = {"setid": 40, "title": "Heat Collection", "plot": "", "poster": "",
+            "premiered": "1995-12-15"}
+    fs_map = {"title": _fs("set_folder")}
+    title = _by_key(build_rows(SET, item, {"tmdb_id": "1001"}, fs_map, {}, TODAY))["title"]
+    assert title.group == "left"
+    assert title.hint == "set folder"
 
 
 def test_runtime_kodi_takes_from_the_file():

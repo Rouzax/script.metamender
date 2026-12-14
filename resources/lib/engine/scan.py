@@ -123,9 +123,9 @@ from resources.lib.data.libraries import (
 )
 from resources.lib.data.localart import EXISTS, MISSING, local_art_state
 from resources.lib.data.media_types import EPISODE, SEASON, SET, TVSHOW, MediaType
-from resources.lib.data.nfo import NFO, UNREACHABLE, media_gone, nfo_state
+from resources.lib.data.nfo import NFO, UNREACHABLE, _split, media_gone, nfo_state
 from resources.lib.data.presets import load_preset
-from resources.lib.data.setfolder import folder_for
+from resources.lib.data.setfolder import SetFolders
 from resources.lib.data.sources import kodi_ui_language
 from resources.lib.data.tracker import (
     REASON_CHANGED_OUTSIDE,
@@ -521,7 +521,7 @@ def _plan_writes(
     fs_map: dict[str, dict[str, Any]],
     identity: str,
     fill_only: frozenset[str] = frozenset(),
-    art_fps: dict[str, str] | None = None,
+    written_fps: dict[str, str] | None = None,
     missing: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, Any], set[str]]:
     """Split extracted values into (fields to write, fields Kodi already holds).
@@ -530,10 +530,10 @@ def _plan_writes(
     a differing value overwrites the current one, an identical value is never
     rewritten. On an NFO-managed item, and for a field in ``fill_only``,
     may_write decides with the field's stored provenance; a field it forbids
-    is in neither result, so it gets no write and no source. ``art_fps``
-    holds field_keep's written_fp of the art fields, which outlives Reset
-    tracker: _gate_art and _drop_protected_art already let such a field
-    through as MetaMender's own, so it must be writable here too. An art
+    is in neither result, so it gets no write and no source. ``written_fps``
+    holds field_keep's written_fp of every non-rating field that has one,
+    which outlives Reset tracker: a field whose current value still matches
+    it is MetaMender's own, so it stays writable on an NFO item. An art
     field in ``missing`` holds a local file that no longer exists, which
     may_write takes as blank.
     """
@@ -545,7 +545,7 @@ def _plan_writes(
             held.add(f)
             continue
         protected = nfo_managed or f in fill_only
-        written = (art_fps or {}).get(f) or fs_map.get(f, {}).get("written_value")
+        written = (written_fps or {}).get(f) or fs_map.get(f, {}).get("written_value")
         if not may_write(protected, "" if f in missing else current, written):
             log.debug(
                 "Field protected, value left as it is",
@@ -835,7 +835,8 @@ def _gate_art(
     fs_map: dict[str, dict[str, Any]],
     decisions: dict[str, str],
     missing: set[str],
-    set_folder: str = "",
+    keep: dict[str, dict[str, Any]],
+    set_folders: SetFolders,
 ) -> None:
     """Take the art fields MetaMender may not touch out of ``decisions``
     (artpick.slot_verdict) before anything is fetched, and record why. A field in
@@ -855,9 +856,8 @@ def _gate_art(
     name = media_type == SET.name and decisions.get("title", FINAL) != FINAL
     if not gated and not name:
         return
-    keep = tracker.get_keep(media_type, identity)
     if name:
-        _gate_set_name(tracker, identity, item, fs_map, decisions, keep, set_folder)
+        _gate_set_name(tracker, identity, item, fs_map, decisions, keep, set_folders)
     for f in gated:
         current = kodi_form(item.get(f) or "")
         current_fp = fingerprint(current)
@@ -888,7 +888,7 @@ def _gate_set_name(
     fs_map: dict[str, dict[str, Any]],
     decisions: dict[str, str],
     keep: dict[str, dict[str, Any]],
-    set_folder: str = "",
+    set_folders: SetFolders,
 ) -> None:
     """_gate_art's rule for a movie set's name: a name changed outside
     MetaMender since its first look is the user's, locked for good. A name
@@ -902,7 +902,7 @@ def _gate_set_name(
         tracker.add_set_names(identity, [current])
     written_fp = written_fp_for(keep.get("title") or {}, fs_map.get("title") or {})
     if name_gate(current_fp, first_fp, written_fp) is None:
-        if current and folder_for(set_folder, [current]) == current:
+        if current and set_folders.first([current]) == current:
             del decisions["title"]
             _art_reason(tracker, SET.name, identity, "title", fs_map, REASON_SET_FOLDER)
             log.debug("Set name left as it is", event="scan.art_gated",
@@ -929,12 +929,10 @@ def _rebaseline_art(
 
 
 def _readd_due(
-    tracker: TrackerDB,
-    media_type: str,
-    identity: str,
     item: dict[str, Any],
     fs_map: dict[str, dict[str, Any]],
     decisions: dict[str, str],
+    keep: dict[str, dict[str, Any]],
 ) -> set[str]:
     """The fields of a re-added item whose value MetaMender wrote and Kodi
     no longer holds: its scraper put its own value there. MetaMender's own
@@ -945,18 +943,20 @@ def _readd_due(
     wrote, and one already due (its schedule, changed settings), is left to
     its own decision. ``decisions`` holds only fields the user did not
     lock."""
-    keep = tracker.get_keep(media_type, identity)
     ratings = item.get("ratings") or {}
-    ratings_differ = any(
-        (slot_fingerprint(ratings[slot]) if isinstance(ratings.get(slot), dict) else None)
-        != fp for slot, fp in _owned_slots(fs_map, ratings).items()
-    )
+    ratings_differ: bool | None = None
     due: set[str] = set()
     for f, decision in decisions.items():
         if decision == FETCH_NOW:
             continue
         fs = fs_map.get(f) or {}
         if f in RATING_FIELDS:
+            if ratings_differ is None:
+                ratings_differ = any(
+                    (slot_fingerprint(ratings[slot]) if isinstance(ratings.get(slot), dict)
+                     else None) != fp
+                    for slot, fp in _owned_slots(fs_map, ratings).items()
+                )
             differs = ratings_differ and bool(_parse_slots(fs.get("written_value")))
         else:
             written = written_fp_for(keep.get(f) or {}, fs)
@@ -977,6 +977,7 @@ def _drop_protected_art(
     protected: frozenset[str],
     reason: str,
     missing: set[str],
+    keep: dict[str, dict[str, Any]],
 ) -> None:
     """Take out the ``protected`` art fields (all of them on an NFO item,
     the fill-only ones in a folder without a language) that _plan_writes
@@ -987,7 +988,6 @@ def _drop_protected_art(
     longer exists (``missing``) counts as empty."""
     fields = [f for f in sorted(ART_FIELDS & protected & decisions.keys())
               if decisions[f] != FINAL]
-    keep = tracker.get_keep(media_type, identity) if fields else {}
     for f in fields:
         current = kodi_form(item.get(f) or "")
         written_fp = written_fp_for(keep.get(f) or {}, fs_map.get(f) or {})
@@ -1006,6 +1006,7 @@ def _keep_originals(
     fields_to_write: dict[str, Any],
     fs_map: dict[str, dict[str, Any]],
     missing: set[str],
+    keep: dict[str, dict[str, Any]],
 ) -> None:
     """Keep the value each written field held before this scan replaced it,
     unless that value was metamender's own (its fingerprint is the one
@@ -1019,7 +1020,6 @@ def _keep_originals(
     writes a local path, so a matching fingerprint is only the record of an
     earlier refill that found nothing."""
     fields = sorted(written - RATING_FIELDS)
-    keep = tracker.get_keep(media_type, identity) if fields else {}
     for f in fields:
         current = kodi_form(item.get(f))
         ours = written_fp_for(keep.get(f) or {}, fs_map.get(f) or {})
@@ -1050,14 +1050,18 @@ def _check_local_art(
     fields: list[str],
     check_now: bool,
     today: str,
+    missing_folders: set[str],
 ) -> tuple[set[str], set[str]]:
     """Check the local art files of ``fields`` (the ticked, unlocked ones)
     and return (missing, unreachable).
 
     A file found to exist is checked again LOCAL_ART_RECHECK_DAYS later under
-    the same path; ``check_now`` (Update now, a manual scan) ignores that.
-    Missing and unreachable answers are not remembered, so they are asked
-    again next scan. Web links are never checked. None of this touches a
+    the same path; ``check_now`` (Update now, a manual scan) ignores that,
+    as does a file in one of ``missing_folders`` (the pass's folders in
+    which a file was found missing, added to here): files deleted in bulk
+    are all seen in one scan instead of over a week. Missing and
+    unreachable answers are not remembered, so they are asked again next
+    scan. Web links are never checked. None of this touches a
     field's clock: a file on disk is not a provider answer.
 
     A set has no video of its own (its ``file`` only stands for its library),
@@ -1072,7 +1076,8 @@ def _check_local_art(
         if classify(path) != LOCAL:
             continue
         path_fp = fingerprint(current)
-        if not check_now and _checked_recently(
+        folder = _split(path)[0]
+        if not check_now and folder not in missing_folders and _checked_recently(
                 tracker.get_art_check(media_type, identity, f), path_fp, today):
             continue
         state = local_art_state(path, media_path)
@@ -1082,6 +1087,7 @@ def _check_local_art(
             tracker.set_art_check(media_type, identity, f, path_fp, today)
         elif state == MISSING:
             missing.add(f)
+            missing_folders.add(folder)
         else:
             unreachable.add(f)
     return missing, unreachable
@@ -1225,6 +1231,7 @@ def _resolve_cert(
     primary: _Primary,
     ids: _Ids,
     fs: dict[str, Any],
+    keep_entry: dict[str, Any],
     media_type: str,
     due: bool,
     recheck: bool,
@@ -1242,7 +1249,7 @@ def _resolve_cert(
     """
     preset = cfg.preset
     current = str(item.get("mpaa") or "")
-    written = fs.get("written_value")
+    written = written_fp_for(keep_entry, fs)
     ours = written is not None and fingerprint(kodi_form(current)) == written
     placeholder = ours and fs.get("source") == "fallback"
     # A derived rating metamender wrote is in the configured system too, but
@@ -2021,7 +2028,7 @@ def run_scan(
         fanart_client_key=str(settings.get("fanart_client_key") or ""),
         fanart_cache={} if fanart_cache is None else fanart_cache,
         show_cache={} if show_cache is None else show_cache,
-        set_folder=kodi.movie_set_folder() if media_type is SET else "",
+        set_folders=SetFolders(kodi.movie_set_folder() if media_type is SET else ""),
         show_contexts=show_contexts,
     )
     if items is None and media_type is SEASON:
@@ -2186,6 +2193,9 @@ def run_scan(
             stats["transient"] += 1
             continue
         identity = resolved.identity
+        # Read once: nothing below writes a written_fp or an original before
+        # the helpers that compare against them have run.
+        keep = tracker.get_keep(media_type.name, identity)
         if media_type is SEASON and not item.get(media_type.date_field):
             # Kodi has no date on a season: its TMDB air date, once a fetch
             # found it, is kept as the row's premiered.
@@ -2369,8 +2379,7 @@ def run_scan(
         readd_refills: set[str] = set()
         if resolved.readded_from is not None:
             _rebaseline_art(tracker, media_type.name, identity, item)
-            readd_refills = _readd_due(tracker, media_type.name, identity, item, fs_map,
-                                       decisions)
+            readd_refills = _readd_due(item, fs_map, decisions, keep)
             for f in readd_refills:
                 decisions[f] = FETCH_NOW
             log.info(
@@ -2381,10 +2390,12 @@ def run_scan(
             )
 
         # A local art file that no longer exists is fair game like a broken
-        # link; one whose share does not answer waits, untouched and
-        # unsampled. A FINAL field gets one refill for a missing file, like
-        # a blanked one; a refill that found nothing recorded the dead path
-        # as written, so that field is not checked (or fetched) again.
+        # link; one due now whose share does not answer waits, untouched
+        # and unsampled (a field not due has nothing to wait for and goes
+        # through the art gate like any other). A FINAL field gets one refill
+        # for a missing file, like a blanked one; a refill that found nothing
+        # recorded the dead path as written, so that field is not checked (or
+        # fetched) again.
         art_check = [
             f for f in fields if f in ART_FIELDS and not (
                 decisions[f] == FINAL
@@ -2395,21 +2406,22 @@ def run_scan(
         missing, unreachable = _check_local_art(
             tracker, media_type.name, identity, item, art_check,
             reset or bool(settings.get("check_local_art_now")), today,
+            ctx.missing_art_folders,
         )
         for f in sorted(missing):
             if decisions[f] == FINAL:
                 decisions[f] = FETCH_NOW
                 refills.add(f)
         for f in sorted(unreachable):
-            if decisions[f] != FINAL:
+            if decisions[f] == FETCH_NOW:
                 del decisions[f]
                 stats["transient"] += 1
                 _art_reason(tracker, media_type.name, identity, f, fs_map, REASON_UNCHECKED)
 
         _gate_art(tracker, media_type.name, identity, item, fs_map, decisions, missing,
-                  ctx.set_folder)
+                  keep, ctx.set_folders)
         _drop_protected_art(tracker, media_type.name, identity, item, fs_map, decisions,
-                            fill_only, REASON_FILL_ONLY, missing)
+                            fill_only, REASON_FILL_ONLY, missing, keep)
         due = any(d == FETCH_NOW for d in decisions.values())
 
         # NFO detection touches the share, so it runs once, and only for an
@@ -2421,7 +2433,8 @@ def run_scan(
             state = item_nfo_state(media_type, item)
             if (state == UNREACHABLE and media_type is not SET
                     and media_gone(item.get("file", ""),
-                                   root=libraries.root_for(item.get("file", "")))):
+                                   root=libraries.root_for(item.get("file", "")),
+                                   verdicts=ctx.gone_folders)):
                 # The parent folder lists other entries, so this item was
                 # deleted or moved, not stranded behind an offline share.
                 log.debug(
@@ -2444,7 +2457,7 @@ def run_scan(
             nfo_managed = state == NFO
             if nfo_managed:
                 _drop_protected_art(tracker, media_type.name, identity, item, fs_map,
-                                    decisions, ART_FIELDS, REASON_NFO, missing)
+                                    decisions, ART_FIELDS, REASON_NFO, missing, keep)
                 due = any(d == FETCH_NOW for d in decisions.values())
 
         # Fetched only because of the re-add: the fields not yet due are
@@ -2541,10 +2554,9 @@ def run_scan(
 
         reopened = _reopened_fallbacks(item, fs_map, rebaseline)
         art_due = sorted(ART_FIELDS.intersection(nonfinal))
-        due_keep = tracker.get_keep(media_type.name, identity) if art_due else {}
         english = {
             f for f in art_due
-            if english_allowed(f, item, fs_map.get(f) or {}, due_keep.get(f) or {}, missing)
+            if english_allowed(f, item, fs_map.get(f) or {}, keep.get(f) or {}, missing)
         }
         outcomes, values, providers = _resolve_fields(
             ctx, item, identity, primary, ids, language, fallback_lang, nonfinal,
@@ -2555,6 +2567,7 @@ def run_scan(
         if "mpaa" in nonfinal and ctx.cert is not None:
             cert_answer, cert_value = _resolve_cert(
                 ctx.cert, item, identity, primary, ids, fs_map.get("mpaa", {}),
+                keep.get("mpaa") or {},
                 media_type.name, decisions["mpaa"] == FETCH_NOW, "mpaa" in rechecks,
                 nfo_managed,
             )
@@ -2579,14 +2592,10 @@ def run_scan(
         for f in reopened:
             if f in answered and outcomes[f].value is None:
                 extracted[f] = ""
-        art_keep = (
-            tracker.get_keep(media_type.name, identity)
-            if ART_FIELDS & extracted.keys() else {}
-        )
         fields_to_write, held = _plan_writes(
             extracted, item, nfo_managed, fs_map, identity, fill_only,
-            {f: k["written_fp"] for f, k in art_keep.items()
-             if f in ART_FIELDS and k.get("written_fp")},
+            {f: k["written_fp"] for f, k in keep.items()
+             if f not in RATING_FIELDS and k.get("written_fp")},
             frozenset(missing),
         )
         stats["protected"] += len(extracted) - len(fields_to_write) - len(held)
@@ -2632,7 +2641,7 @@ def run_scan(
             tracker.add_set_names(identity, [str(fields_to_write["title"])])
         _keep_originals(
             tracker, media_type.name, identity, item, written, fields_to_write, fs_map,
-            missing,
+            missing, keep,
         )
 
         # A field whose write was attempted and rejected by Kodi was NOT filled,
@@ -2653,9 +2662,13 @@ def run_scan(
             f: fingerprint(fields_to_write[f])
             for f in written if f in fields_to_write
         }
-        # A refill the provider could not fill records the blank as the
-        # field's value, so the same blank does not trigger it again.
+        # A refill the provider answered but could not fill records the blank
+        # as the field's value, so the same blank does not trigger it again.
+        # One it could not answer (transient) records nothing: the field is
+        # retried, and a fingerprint of the dead path would end that.
         for f in refills - written:
+            if f in outcomes and outcomes[f].transient:
+                continue
             provenance[f] = fingerprint(kodi_form(item.get(f)))
         # The same fingerprints in field_keep, which Reset tracker keeps, so
         # _keep_originals still knows metamender's own value after a reset.

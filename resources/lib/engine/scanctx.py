@@ -16,6 +16,7 @@ from resources.lib.constants import (
 from resources.lib.data.libraries import TITLE_LANGUAGE
 from resources.lib.data.media_types import MediaType
 from resources.lib.data.presets import Preset
+from resources.lib.data.setfolder import SetFolders
 from resources.lib.data.tracker import TrackerDB
 from resources.lib.engine.breaker import CircuitBreaker
 from resources.lib.engine.certchain import (
@@ -284,9 +285,18 @@ class _ScanCtx:
     # show pass fills it too. Only real answers are cached, as in tvdb_cache.
     # This and fanart_cache may be shared by every pass of a cycle (run_scan).
     show_cache: dict[str, Any] = field(default_factory=dict)
-    # Kodi's movie set information folder (kodi.movie_set_folder), read once
-    # per set pass; "" when unset, unreadable, or not a set pass.
-    set_folder: str = ""
+    # Kodi's movie set information folder (kodi.movie_set_folder), read and
+    # listed once per set pass; root "" when unset, unreadable, or not a set
+    # pass. Its answers are this pass's: a new ctx lists the folder again.
+    set_folders: SetFolders = field(default_factory=lambda: SetFolders(""))
+    # nfo.media_gone's folder verdicts, keyed on (media folder, library
+    # root): one climb and listing per deleted folder or dropped share per
+    # pass. Never carried to another pass, where the folder may be back.
+    gone_folders: dict[tuple[str, str], bool] = field(default_factory=dict)
+    # Folders in which a local art file was found missing this pass: the
+    # rest of their local art is checked at once, past its recent check, so
+    # a bulk deletion is seen in one scan. Never carried to another pass.
+    missing_art_folders: set[str] = field(default_factory=set)
     # Show Kodi id -> its ShowContext (engine/showkeys.py) on season and
     # episode passes; a holder's show is added when first met.
     show_contexts: dict[int, ShowContext] = field(default_factory=dict)
