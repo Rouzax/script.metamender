@@ -2,7 +2,7 @@
 """Retake the docs screenshots from the Flatpak Kodi on an X display.
 
 Installs this checkout and a development-only helper add-on
-(screenshot_helper/) into the Flatpak Kodi's Omega profile, restarts Kodi,
+(screenshot_helper/) into the Flatpak Kodi's Omega profile, starts Kodi,
 then opens each scene in screenshot_helper/scenes.json with demo data and
 captures it, cropped to the window (the panel group in the skin XML, plus a
 margin) or to the scene's own box for Kodi's dialogs.
@@ -16,7 +16,13 @@ margin) or to the scene's own box for Kodi's dialogs.
 Safe for the shared library: MetaMender is installed with setup not
 finished, and the service neither scans nor writes until setup is done. The
 script refuses to run when the profile says setup is done. Afterwards it
-removes what it installed (unless --keep) and puts Kodi's debug overlay back.
+removes what it installed (unless --keep), puts Kodi's debug overlay back and
+stops the Kodi it started.
+
+Kodi is started and stopped through KODI_START_CMD and KODI_STOP_CMD when
+they are set (a launcher that knows who else uses the profile; the command
+is split like a shell would, without expanding ~). Without them the script
+starts the Flatpak Kodi itself and refuses to touch a Kodi that already runs.
 
 Needs ImageMagick (import, convert) and Estuary as the active skin, so the
 images share one look.
@@ -27,6 +33,7 @@ import argparse
 import json
 import os
 import random
+import shlex
 import shutil
 import subprocess
 import sys
@@ -141,10 +148,22 @@ def _install_imdbratings(addons: Path) -> bool:
     return True
 
 
+def _command(name: str) -> list[str]:
+    return shlex.split(os.environ.get(name, ""))
+
+
 def install(url: str, display: str, added: dict[str, bool]) -> None:
     """Put this checkout, the IMDb module and the helper into the profile and
-    restart Kodi. Records in ``added`` what this run added as it goes, so
-    uninstall() can remove it even when a later step fails."""
+    start Kodi. Records in ``added`` what this run added as it goes, so
+    uninstall() can remove it even when a later step fails, and sets
+    ``added["kodi"]`` once this run has started Kodi."""
+    start = _command("KODI_START_CMD")
+    if not start and alive(url):
+        # Kodi only loads a new add-on folder at startup, and a Kodi this
+        # script did not start may be another session's: never quit it here.
+        sys.exit(f"Kodi already answers on {url}. Quit it first, run with "
+                 "--no-restart if it already has this checkout and the helper, or "
+                 "set KODI_START_CMD to a launcher that restarts it.")
     addons = KODI_DATA / "addons"
     added["addon_data"] = not ADDON_DATA.exists()
     link = addons / ADDON_ID
@@ -159,15 +178,21 @@ def install(url: str, display: str, added: dict[str, bool]) -> None:
     target = addons / HELPER_ID
     shutil.rmtree(target, ignore_errors=True)
     shutil.copytree(HELPER, target, ignore=shutil.ignore_patterns("__pycache__"))
-    if alive(url):
-        rpc(url, "Application.Quit")
-        must(lambda: not alive(url), "Kodi to quit")
-        time.sleep(3)
-    subprocess.Popen(
-        ["flatpak", "run", "--system", "--branch=stable", "tv.kodi.Kodi"],
-        env={**os.environ, "DISPLAY": display},
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
-    )
+    if start:
+        # The launcher restarts a Kodi it started for the same holder and
+        # refuses one held by someone else.
+        subprocess.run(start, check=True, stdin=subprocess.DEVNULL)
+    else:
+        # Started cold, Kodi exits a second in when it inherits the terminal:
+        # no stdin, its own session, the X authority passed on with the rest
+        # of the environment.
+        subprocess.Popen(
+            ["flatpak", "run", "--system", "--branch=stable", "tv.kodi.Kodi"],
+            env={**os.environ, "DISPLAY": display},
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True,
+        )
+    added["kodi"] = True
     must(lambda: alive(url), "Kodi to start", timeout=120)
     time.sleep(8)  # the home screen is still building when the web server answers
     for addon in (IMDB_ID, ADDON_ID, HELPER_ID):
@@ -176,6 +201,16 @@ def install(url: str, display: str, added: dict[str, bool]) -> None:
     if wait_for(lambda: boolean(url, "Window.IsActive(script-metamender-attention.xml)"),
                 timeout=20):
         rpc(url, "Input.Back")
+
+
+def stop_kodi(url: str) -> None:
+    """Stop the Kodi this run started."""
+    stop = _command("KODI_STOP_CMD")
+    if stop:
+        subprocess.run(stop, check=False, stdin=subprocess.DEVNULL)
+    elif alive(url):
+        rpc(url, "Application.Quit")
+        wait_for(lambda: not alive(url), timeout=60)
 
 
 def uninstall(url: str, added: dict[str, bool]) -> None:
@@ -305,7 +340,7 @@ def main() -> None:
     parser.add_argument("--rpc", default="http://127.0.0.1:8100/jsonrpc")
     parser.add_argument("--no-restart", action="store_true", help="skip install and restart")
     parser.add_argument("--keep", action="store_true",
-                        help="leave MetaMender and the helper installed afterwards")
+                        help="leave MetaMender, the helper and Kodi running afterwards")
     parser.add_argument("--show", help="library show title for the context menu scene")
     args = parser.parse_args()
 
@@ -343,6 +378,8 @@ def main() -> None:
         # whether or not Kodi still answers.
         if added and not args.keep:
             uninstall(args.rpc, added)
+        if added.get("kodi") and not args.keep:
+            stop_kodi(args.rpc)
 
 
 if __name__ == "__main__":
