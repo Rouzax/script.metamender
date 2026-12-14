@@ -998,6 +998,16 @@ def test_unlock_poster_forgets_first_seen(db):
     assert db.get_first_fp("movie", IDENT, "poster") is None
 
 
+def test_unlock_reports_a_failed_first_seen_forget(db):
+    db.set_first_fp("movie", IDENT, "poster", "fp1")
+    db.set_locked("movie", IDENT, "poster", True)
+    db.commit()
+    with patch.object(db, "forget_first_fp", return_value=False):
+        assert details.unlock_field(db, MOVIE, IDENT, "poster") is False
+    assert db.get_keep("movie", IDENT)["poster"]["locked"] is True
+    assert db.get_first_fp("movie", IDENT, "poster") == "fp1"
+
+
 def test_restore_poster_writes_art(db):
     original = "image://video@smb%3a%2f%2fnas%2fm.mkv"
     _setup(db, "poster", original, "https://image.tmdb.org/t/p/original/a.jpg")

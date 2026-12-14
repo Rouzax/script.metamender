@@ -1019,10 +1019,12 @@ def test_set_locked_and_forget_fingerprint_report_a_failed_write(tmp_path):
     db.commit()
     assert db.set_locked("movie", "Heat (1995)", "plot", True) is True
     assert db.forget_field_fingerprint("movie", "Heat (1995)", "plot") is True
+    assert db.forget_first_fp("movie", "Heat (1995)", "poster") is True
     db.commit()
     db._conn.execute("PRAGMA query_only = ON")
     assert db.set_locked("movie", "Heat (1995)", "plot", False) is False
     assert db.forget_field_fingerprint("movie", "Heat (1995)", "plot") is False
+    assert db.forget_first_fp("movie", "Heat (1995)", "poster") is False
     db.close()
 
 

@@ -58,6 +58,9 @@ Bug Fixes:
   - On an item with an NFO file, text and age ratings MetaMender wrote
     are refreshed again after Reset tracker, as art already was
     (field_keep's written_fp now backs every non-rating field).
+  - Unlocking a field in the Details window reports a failure, and the
+    field stays locked, when the tracker could not forget its first-seen
+    art; it used to say the field was unlocked.
 
 Internal:
   - Episode identity is "<show key>/SxxEyy", where the show key is the

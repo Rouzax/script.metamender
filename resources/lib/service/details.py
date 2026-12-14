@@ -272,12 +272,13 @@ def unlock_field(
     leave it settled forever, so it is made due at the next scan. False when
     the tracker could not save it; the field then stays locked."""
     try:
+        # Art locked for "changed outside MetaMender" would otherwise be
+        # judged against the old first-seen URL and lock again, hence the
+        # first-seen forget.
         saved = (tracker.set_locked(media_type.name, identity, field, False)
-                 and tracker.forget_field_fingerprint(media_type.name, identity, field))
+                 and tracker.forget_field_fingerprint(media_type.name, identity, field)
+                 and tracker.forget_first_fp(media_type.name, identity, field))
         if saved:
-            # Art locked for "changed outside MetaMender" would otherwise be
-            # judged against the old first-seen URL and lock again.
-            tracker.forget_first_fp(media_type.name, identity, field)
             tracker.commit()
     except sqlite3.Error:
         log.exception("Failed to save the unlock", event="details.error",
