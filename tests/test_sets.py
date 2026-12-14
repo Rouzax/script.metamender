@@ -17,6 +17,7 @@ from resources.lib.engine.sets import (
     LEFT_SHARED,
     LEFT_TIE_LIBRARY,
     NONE_RECHECK_DAYS,
+    NONE_RECHECK_SPREAD_DAYS,
     Move,
     collection_is_stale,
     collections_with_sets,
@@ -665,17 +666,33 @@ def test_describe_shared_set_names_the_managed_set(monkeypatch):
 def test_none_answer_rechecked_after_180_days():
     assert NONE_RECHECK_DAYS == 180
     today = "2026-11-25"
-    assert collection_is_stale({"collection_id": "", "checked_on": "2026-05-29"}, today)
-    assert not collection_is_stale({"collection_id": "", "checked_on": "2026-05-30"}, today)
-    assert collection_is_stale(None, today)
+    assert collection_is_stale({"collection_id": "", "checked_on": "2026-05-29"}, today, "600")
+    assert not collection_is_stale({"collection_id": "", "checked_on": "2026-05-30"}, today,
+                                   "600")
+    assert collection_is_stale(None, today, "600")
     # A "none" without a date counts as stale.
-    assert collection_is_stale({"collection_id": "", "checked_on": ""}, today)
+    assert collection_is_stale({"collection_id": "", "checked_on": ""}, today, "600")
+
+
+def test_none_recheck_is_spread_by_tmdb_id():
+    assert NONE_RECHECK_SPREAD_DAYS == 30
+    today = "2026-11-25"
+    # 607 % 30 = 7: asked again at 187 days.
+    assert collection_is_stale({"collection_id": "", "checked_on": "2026-05-22"}, today, "607")
+    assert not collection_is_stale({"collection_id": "", "checked_on": "2026-05-23"}, today,
+                                   "607")
+    # An id that is not all digits gets no offset.
+    assert collection_is_stale({"collection_id": "", "checked_on": "2026-05-29"}, today, "tt607")
+    assert not collection_is_stale({"collection_id": "", "checked_on": "2026-05-30"}, today,
+                                   "tt607")
+    assert collection_is_stale(None, today, "607")
+    assert collection_is_stale({"collection_id": "", "checked_on": ""}, today, "607")
 
 
 def test_collection_answer_never_stale():
     row = {"collection_id": "10", "checked_on": "2020-01-01"}
-    assert not collection_is_stale(row, "2026-11-25")
-    assert not collection_is_stale({"collection_id": "10", "checked_on": ""}, "2026-11-25")
+    assert not collection_is_stale(row, "2026-11-25", "600")
+    assert not collection_is_stale({"collection_id": "10", "checked_on": ""}, "2026-11-25", "600")
 
 
 # ---------------------------------------------------------------------------

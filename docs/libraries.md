@@ -617,9 +617,10 @@ A movie is added when:
 - it is in an included library and folder with **Movie sets** ticked;
 - TMDB lists it in a collection. MetaMender asks TMDB once per movie and
   keeps the answer. When TMDB said the movie is in no collection,
-  MetaMender asks again once that answer is 180 days old, so a movie that
-  gets a collection later, for example when a sequel comes out, still
-  joins it.
+  MetaMender asks again once that answer is six to seven months old (180
+  to 209 days, spread per movie so the questions do not all come in one
+  scan), so a movie that gets a collection later, for example when a
+  sequel comes out, still joins it.
 
 Where the movie goes:
 

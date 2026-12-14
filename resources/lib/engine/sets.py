@@ -69,6 +69,9 @@ LEFT_SHARED = "shared"              # a set of the user's own that shares a coll
 # A stored "in no collection" answer is asked again at this age: TMDB adds
 # movies to collections over time. An answer naming a collection is final.
 NONE_RECHECK_DAYS = 180
+# Each movie waits up to this many days longer, by its TMDB id, so the
+# movies of one big first scan are not all asked again in one later scan.
+NONE_RECHECK_SPREAD_DAYS = 30
 
 _SETS_TOGGLE = "movie_sets"
 
@@ -508,10 +511,13 @@ def _ask_tmdb(ctx: _ScanCtx, fetch: Callable[[], Any], identity: str) -> Any:
     return _call_provider("tmdb", fetch, ctx, identity)
 
 
-def collection_is_stale(row: Optional[dict[str, str]], today: str) -> bool:
+def collection_is_stale(row: Optional[dict[str, str]], today: str, tmdb_id: str) -> bool:
     """Whether a movie's stored collection answer is to be asked again: it
     was never asked, or it is "none" and undated or at least
-    NONE_RECHECK_DAYS old on ``today``."""
+    NONE_RECHECK_DAYS plus the movie's spread old on ``today``. The spread
+    is ``tmdb_id`` modulo NONE_RECHECK_SPREAD_DAYS for an all-digit id, else
+    0: fixed per movie, so its answer is asked again at the same age every
+    time."""
     if row is None:
         return True
     if row.get("collection_id"):
@@ -523,7 +529,8 @@ def collection_is_stale(row: Optional[dict[str, str]], today: str) -> bool:
         age = date.fromisoformat(today) - date.fromisoformat(checked_on)
     except ValueError:
         return True
-    return age.days >= NONE_RECHECK_DAYS
+    offset = int(tmdb_id) % NONE_RECHECK_SPREAD_DAYS if tmdb_id.isdecimal() else 0
+    return age.days >= NONE_RECHECK_DAYS + offset
 
 
 def _member_collections(
@@ -536,9 +543,9 @@ def _member_collections(
     of them unanswered. Only counted movies are looked at unless
     ``counted_only`` is False.
 
-    A movie without a stored answer, or whose "none" is NONE_RECHECK_DAYS
-    old, is asked (/movie/{id}, no append) and the answer kept; one TMDB did
-    not answer is left out (a stale "none" stays as stored and counts as
+    A movie without a stored answer, or whose "none" is stale
+    (collection_is_stale), is asked (/movie/{id}, no append) and the answer
+    kept; one TMDB did not answer is left out (a stale "none" stays as stored and counts as
     "none"), so it counts for no collection this scan and can only keep its
     set from being managed, never make it managed. It counts in
     stats["transient"], so Update now says it could not check rather than
@@ -557,7 +564,7 @@ def _member_collections(
             continue
         row = ctx.tracker.get_movie_collection_row(tmdb_id)
         stored = None if row is None else row["collection_id"]
-        if collection_is_stale(row, today):
+        if collection_is_stale(row, today, tmdb_id):
             if stop():
                 return collections, True, unanswered
             answer = _ask_tmdb(

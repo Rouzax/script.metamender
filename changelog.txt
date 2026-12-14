@@ -106,6 +106,11 @@ Performance:
   - A collection whose Kodi sets are all named by the user is asked TMDB
     for its names once: while those names are on record and no set
     carries one, later scans no longer ask again.
+  - A movie TMDB lists in no collection is asked again once that answer
+    is 180 to 209 days old instead of exactly 180: each movie waits an
+    extra 0 to 29 days fixed by its TMDB id, so the movies of one big
+    first scan are no longer all asked again in one scan half a year
+    later.
 
 Internal:
   - Episode identity is "<show key>/SxxEyy", where the show key is the
