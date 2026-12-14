@@ -1,4 +1,5 @@
 """Tests for the MetaMender service daemon helpers."""
+import itertools
 from datetime import date, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -1571,6 +1572,18 @@ def test_skip_playback_logged_once_per_wait(kodi_stubs):
     ends = [c for c in log.debug.call_args_list
             if c.kwargs.get("event") == "service.playback_wait_end"]
     assert len(ends) == 1 and "waited_s" in ends[0].kwargs
+
+
+def test_playback_wait_restarts_when_the_scan_stopped_being_due(kodi_stubs):
+    """A wait ends when the scan stops being due, not only when playback
+    stops: the next due scan that finds playback running starts a new wait
+    and logs its start again."""
+    triggers = itertools.chain(
+        [(True, "interval"), (False, "")], itertools.repeat((True, "interval")))
+    with patch.object(daemon, "log") as log, \
+            patch.object(daemon, "_select_trigger", side_effect=triggers):
+        _Service().run(ticks=5, playing=lambda s: s.monitor.waits < 3)
+    assert _events(log, "debug").count("service.skip_playback") == 2
 
 
 def test_no_playback_wait_end_when_nothing_waited(kodi_stubs):
