@@ -100,6 +100,21 @@ def test_provider_get_malformed_json_raises_transient(monkeypatch):
         provider_get("http://x", logger=MagicMock(), label="t")
 
 
+@pytest.mark.parametrize("body", [b"[]", b"null", b"5", b'"text"'])
+def test_provider_get_non_object_json_raises_transient(monkeypatch, body):
+    logger = MagicMock()
+    _patch_get(monkeypatch, resp=_FakeResp(200, body))
+    with pytest.raises(TransientProviderError):
+        provider_get("http://x", logger=logger, label="t")
+    assert logger.warning.call_args.kwargs["event"] == "t.transient"
+
+
+def test_provider_post_non_object_json_raises_transient(monkeypatch):
+    _patch_post(monkeypatch, resp=_FakeResp(200, b"[]"))
+    with pytest.raises(TransientProviderError):
+        provider_post("http://x", MagicMock(), "t", {"a": 1})
+
+
 def test_provider_get_403_raises_transient(monkeypatch):
     # 403 is bot-protection (e.g. Akamai); a persistent block must trip the breaker.
     _patch_get(monkeypatch, resp=_resp(403))

@@ -110,12 +110,6 @@ def test_fanart_bad_items_are_skipped():
     assert result["poster"] == [Poster("https://assets.fanart.tv/a/ok.jpg", "fanart", "en", (0,))]
 
 
-def test_fanart_non_object_body_is_transient():
-    from resources.lib.utils import TransientProviderError
-    with patch(_GET, return_value=["x"]), pytest.raises(TransientProviderError):
-        fanart.fetch_show_art(1, "pk", "")
-
-
 def _fixture(name):
     return json.loads((_FIXTURES / name).read_text())
 
