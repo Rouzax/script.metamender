@@ -71,14 +71,16 @@ _URL_CREDENTIALS = re.compile(r"(//)[^/@\s]+@")
 # The same URL percent-encoded inside another one: a file in an archive
 # ("rar://smb%3a%2f%2fuser%3apassword%40nas%2f...") or a folder of a
 # multipath source, encoded once more (%25) for each level of nesting. The
-# user part ends at the last encoded @ before the next encoded /.
+# user part ends at the encoded @ of the same level as the encoded // before
+# it: a / or @ inside the password is encoded one level deeper (%252f,
+# %2540) and so belongs to the password.
 _ENCODED_CREDENTIALS = re.compile(
-    r"((?:%(?:25)*2f){2})(?:(?!%(?:25)*2f)[^/\s])+(%(?:25)*40)", re.IGNORECASE)
+    r"(%(?P<n>(?:25)*)2f%(?P=n)2f)(?:(?!%(?P=n)2f)[^/\s])+(%(?P=n)40)", re.IGNORECASE)
 
 
 def _redact(text: str) -> str:
     text = _URL_CREDENTIALS.sub(r"\1***@", _SECRET_RE.sub(r"\1***", text))
-    return _ENCODED_CREDENTIALS.sub(r"\1***\2", text)
+    return _ENCODED_CREDENTIALS.sub(r"\1***\3", text)
 
 
 def display_path(path: str) -> str:

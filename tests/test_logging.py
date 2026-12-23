@@ -120,6 +120,18 @@ def test_encoded_url_credentials_are_redacted():
     assert "%252f%252f***%2540nas" in line
 
 
+def test_encoded_password_with_slash_and_at_is_redacted():
+    # A / or @ in the password is encoded one level deeper than the URL's own.
+    one = "rar://smb%3a%2f%2fkodi%3apa%252fss%2540wd%40nas%2fx.rar/x.mkv"
+    two = ("multipath://rar%3a%2f%2fsmb%253a%252f%252fkodi%253apa%25252fss"
+           "%252540wd%2540nas%252fx.rar%2f/")
+    for path in (one, two):
+        assert "wd" not in utils._redact(path) and "kodi" not in utils._redact(path)
+        assert "wd" not in utils.display_path(path) and "kodi" not in utils.display_path(path)
+    assert utils.display_path(one) == "rar://smb%3a%2f%2fnas%2fx.rar/x.mkv"
+    assert utils.display_path(two) == "multipath://rar%3a%2f%2fsmb%253a%252f%252fnas%252fx.rar%2f/"
+
+
 def test_display_path_drops_encoded_credentials():
     assert utils.display_path(_RAR) == "rar://smb%3a%2f%2fnas%2fMovies%2ffilm.rar/film.mkv"
     shown = utils.display_path(_MULTI)
