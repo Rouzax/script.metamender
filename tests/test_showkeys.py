@@ -92,6 +92,23 @@ def test_stale_recorded_row_lends_nothing():
     assert show_contexts({1: show}, {1: same_identity}, TODAY)[1].show_key == "tmdb:7"
 
 
+def test_row_sharing_an_id_with_kodi_lends_its_ids():
+    """The first scan writes an IMDb id to Kodi, which changes the identity
+    the show computes; the next day its row still lends the TMDB id."""
+    show = _show({"tvdb": "2", "imdb": "tt3"}, "Show", "2020-05-05")
+    row = {"identity": "Show (2020)", "last_seen": "2026-12-12",
+           "tmdb": "1", "tvdb": "2", "imdb": "tt3"}
+    assert show_contexts({1: show}, {1: row}, TODAY)[1] == ShowContext("tmdb:1", "1", "2")
+
+
+def test_row_with_a_contradicting_id_lends_nothing():
+    """One id agrees but another names a different show."""
+    show = _show({"tvdb": "2", "imdb": "tt9"}, "Show", "2020-05-05")
+    row = {"identity": "Show (2020)", "last_seen": "2026-12-12",
+           "tmdb": "1", "tvdb": "2", "imdb": "tt3"}
+    assert show_contexts({1: show}, {1: row}, TODAY)[1] == ShowContext("tvdb:2", "", "2")
+
+
 def test_last_seen_compares_by_date_part():
     show = _show({"tvdb": "2"}, "New", "2020-05-05")
     entry = {"identity": "x", "tmdb": "7", "last_seen": TODAY + "T10:00:00"}

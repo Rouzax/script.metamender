@@ -68,13 +68,25 @@ def show_key(uniqueid: dict[str, Any], recorded: dict[str, str],
 
 def _is_this_show(entry: dict[str, str], show: dict[str, Any], today: str) -> bool:
     """Whether a recorded row is the show Kodi lists under its id: it
-    computes the same identity, or this cycle's show pass stamped it today."""
+    computes the same identity, this cycle's show pass stamped it today, or
+    its ids agree with Kodi's. The ids matter once a scan has written one
+    back to Kodi: the show then computes another identity than the row's
+    until the next show pass renames the row."""
     item = {"uniqueid": show.get("uniqueid") or {},
             "title": show.get("title") or "",
             TVSHOW.date_field: show.get("premiered") or ""}
     if entry.get("identity") == compute_identity(item, TVSHOW):
         return True
-    return entry.get("last_seen", "")[:10] == today[:10]
+    return entry.get("last_seen", "")[:10] == today[:10] or _ids_agree(entry, item["uniqueid"])
+
+
+def _ids_agree(entry: dict[str, str], uniqueid: dict[str, Any]) -> bool:
+    """Whether the row and Kodi share an id and contradict each other in
+    none: Kodi reuses its own ids, so another show can sit under this one."""
+    pairs = [(value, _clean(entry.get(kind)))
+             for kind, value in _merged_ids(uniqueid, {}).items()]
+    known = [kodi_id == row_id for kodi_id, row_id in pairs if kodi_id and row_id]
+    return bool(known) and all(known)
 
 
 def show_contexts(shows: dict[int, dict[str, Any]],

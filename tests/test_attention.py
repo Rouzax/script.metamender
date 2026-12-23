@@ -1,6 +1,8 @@
 """Tests for service/attention.py: the record behind the attention window."""
 from __future__ import annotations
 
+import json
+
 from resources.lib.service import attention
 from resources.lib.service.attention import (
     FOLDER_OFFLINE,
@@ -278,9 +280,20 @@ def test_opening_the_libraries_clears_the_conversion_notice():
 
 
 def test_stored_new_library_notice_drops_credentials():
-    import json as _json
-    text = _json.dumps({"open": {NEW_LIBRARY: "kodi:s3cret@nas/Movies, Kids"},
-                        "shown": {NEW_LIBRARY: "kodi:s3cret@nas/Movies"}})
+    text = json.dumps({"open": {NEW_LIBRARY: "kodi:s3cret@nas/Movies, Kids"},
+                       "shown": {NEW_LIBRARY: "kodi:s3cret@nas/Movies"}})
     a = Attention.from_json(text)
     assert "s3cret" not in a.to_json()
     assert a.pending_window() == (Problem(NEW_LIBRARY, "nas/Movies, Kids"), [])
+
+
+def test_stored_new_library_notice_keeps_a_name_with_an_at_sign():
+    text = json.dumps({"open": {NEW_LIBRARY: "Movies@NAS"}})
+    assert Attention.from_json(text).pending_window() == (Problem(NEW_LIBRARY, "Movies@NAS"), [])
+
+
+def test_new_library_name_survives_saving_whatever_its_shape():
+    a = Attention()
+    a.add_new_libraries(["Movies@NAS", "TV@NAS/Kids"])
+    again = Attention.from_json(Attention.from_json(a.to_json()).to_json())
+    assert again.pending_window() == (Problem(NEW_LIBRARY, "Movies@NAS, TV@NAS/Kids"), [])

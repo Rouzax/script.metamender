@@ -553,7 +553,8 @@ class TrackerDB:
         listed entry with another file computing the same plain key.
         ``old_identity`` names a row the caller verified is this episode's
         (a file replaced before its first scan under the new key); it is
-        moved when the target has no row.
+        moved when the target has no row. Until then Details shows the
+        episode under the new key, so what the user saved there is kept.
         """
         try:
             if old_identity is None:
@@ -580,7 +581,9 @@ class TrackerDB:
                 "AND identity = ?",
                 (identity, old),
             )
+            saved = self._keep_rows("episode", identity) if old_identity is not None else []
             self._move_keep("episode", old, identity)
+            self._lay_over_keep(saved)
             self._conn.execute("RELEASE episode_key")
         except sqlite3.Error:
             log.exception("Failed to move an episode row to its new key",
@@ -789,6 +792,29 @@ class TrackerDB:
                 "UPDATE OR REPLACE {} SET identity = ? WHERE identity = ?".format(table),
                 (new, old),
             )
+
+    def _keep_rows(self, media_type: str, identity: str) -> list[tuple[Any, ...]]:
+        return [tuple(row) for row in self._conn.execute(
+            "SELECT media_type, identity, field, original, has_original, locked, "
+            "written_fp FROM field_keep WHERE media_type = ? AND identity = ?",
+            (media_type, identity),
+        )]
+
+    def _lay_over_keep(self, rows: list[tuple[Any, ...]]) -> None:
+        """Put field_keep rows (_keep_rows) back over the ones a move brought
+        in (no commit): a lock of either stays, and an original or written
+        fingerprint in ``rows`` wins, being the later one."""
+        self._conn.executemany(
+            "INSERT INTO field_keep (media_type, identity, field, original, "
+            "has_original, locked, written_fp) VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(media_type, identity, field) DO UPDATE SET "
+            "original = CASE WHEN excluded.has_original THEN excluded.original "
+            "ELSE original END, "
+            "has_original = MAX(has_original, excluded.has_original), "
+            "locked = MAX(locked, excluded.locked), "
+            "written_fp = COALESCE(excluded.written_fp, written_fp)",
+            rows,
+        )
 
     def _get_item_id(self, media_type: str, identity: str) -> int | None:
         """Look up the row id for an item by (media_type, identity)."""

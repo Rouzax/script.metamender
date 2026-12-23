@@ -223,6 +223,35 @@ class TestEpisodeShowKey:
         assert row["kodi_id"] == 9 and row["source_path"] == new["file"]
         assert locks == {"plot"}
 
+    def test_keep_on_a_replaced_file_survives_the_next_scan(
+        self, tmp_path, kodi_stubs, kodi_shows
+    ):
+        from resources.lib.service.details import KEPT, keep_field
+
+        set_kodi_shows({10: "1"})
+        new = _show_ep(9, 10, "Show", "f2.mkv", episode=2)
+        old = _show_ep(5, 10, "Show", "f.mkv", episode=2)
+        tracker = _make_tracker(tmp_path)
+        _old_row(tracker, "Show S01E02", old)
+        tracker.keep_original("episode", "Show S01E02", "title", "Episode 2")
+        tracker.set_written_fp("episode", "Show S01E02", "title", _fp("MetaMender's title"))
+        tracker.commit()
+        assert keep_field(tracker, EPISODE, "tmdb:1/S01E02", "title") == KEPT
+
+        with patch("resources.lib.data.kodi.get_all_items", return_value=[new]), \
+                patch("resources.lib.providers.tmdb.fetch_season", return_value=[
+                    {"episode_number": 2, "name": "MetaMender's title"}]), \
+                patch("resources.lib.data.kodi.update_item", return_value=True) as write:
+            run_scan(EPISODE, tracker, _libs(frozenset({"title", "plot"})), "k",
+                     _make_settings())
+        locks = tracker.locked_fields("episode", "tmdb:1/S01E02")
+        rows = _episode_rows(tracker)
+        tracker.close()
+
+        assert rows == ["tmdb:1/S01E02"]
+        assert locks == {"plot", "title"}
+        assert not [c for c in write.call_args_list if "title" in c.kwargs]
+
     @pytest.mark.parametrize("full", [True, False])
     def test_file_changed_under_the_same_kodi_id_keeps_its_row(
         self, full, tmp_path, kodi_stubs

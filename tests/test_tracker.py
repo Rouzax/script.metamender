@@ -1757,6 +1757,23 @@ def test_episode_key_moves_a_caller_verified_old_identity(tmp_path):
     db.close()
 
 
+def test_episode_key_move_to_a_verified_key_keeps_the_locks_saved_there(tmp_path):
+    """Keep this value on an episode whose file was replaced saves its lock
+    under the new key while the old row is still under the old one."""
+    db = TrackerDB(str(tmp_path / "backfill.db"))
+    _old_episode(db, "Show S01E02", 5, "f")
+    db.keep_original("episode", "Show S01E02", "title", "Episode 2")
+    db.set_locked("episode", "Show S01E02", "plot", True)
+    db.set_locked("episode", "tmdb:1/S01E02", "title", True)
+    db.set_locked("episode", "tmdb:1/S01E02", "director", True)
+    assert db.adopt_episode_key(
+        "tmdb:1/S01E02", 9, "f2", old_identity="Show S01E02") == "Show S01E02"
+    keep = db.get_keep("episode", "tmdb:1/S01E02")
+    assert db.locked_fields("episode", "tmdb:1/S01E02") == {"title", "plot", "director"}
+    assert keep["title"]["original"] == "Episode 2"
+    db.close()
+
+
 def test_episode_key_target_exists(tmp_path):
     db = TrackerDB(str(tmp_path / "backfill.db"))
     _old_episode(db, "tmdb:1/S01E02", 5, "f")
