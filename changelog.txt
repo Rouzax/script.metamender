@@ -1,6 +1,23 @@
 MetaMender Changelog
 ====================
 
+v1.5.1 (unreleased)
+-------------------
+Bug Fixes:
+  - Share user names and passwords no longer reach Kodi's log or the
+    add-on's own log file through percent-encoded paths: a file inside
+    a rar or zip archive on a share, or a folder of a multipath source
+    ("smb%3a%2f%2fuser%3apassword%40nas"), at any level of nesting.
+    _redact and display_path remove the encoded form
+    (_ENCODED_CREDENTIALS) as well as the plain one.
+  - A library at a share's root no longer gets the label
+    "user:password@nas/Movies" when Kodi lists no video sources:
+    sources._folder_label builds it from display_path. A label saved
+    that way is rebuilt when sources.json is read
+    (libraries._stored_label), and a saved new-library notice drops the
+    credentials when it is read (Attention.from_json, via the new
+    utils.display_label).
+
 v1.5.0 (2026-12-23)
 -------------------
 Improvements:
