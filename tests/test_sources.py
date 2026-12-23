@@ -217,3 +217,10 @@ def test_offline_check_uses_included_libraries(monkeypatch):
     ])
     assert sources.library_folders_in_use(config) == [
         "smb://user:secret@nas/Series/", "smb://nas/Movies/"]
+
+
+def test_library_folders_label_holds_no_credentials():
+    # A library at a share's root: the label is the host and the folder.
+    shows = ["smb://kodi:s3cret@nas/Series/Lost/", "smb://kodi:s3cret@nas/Series/Dark/"]
+    assert library_folders([], shows) == [
+        {"path": "smb://kodi:s3cret@nas/Series/", "label": "nas/Series"}]

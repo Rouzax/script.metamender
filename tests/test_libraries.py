@@ -289,3 +289,15 @@ def test_included_for_needs_library_and_subfolder_included():
     assert config.included_for("/m/kids/a.mkv") is None
     assert config.included_for("/t/a.mkv") is None
     assert config.included_for("/x/a.mkv") is None
+
+
+def test_stored_label_with_credentials_is_rebuilt(tmp_path):
+    # Labels earlier versions built from a share root held its credentials.
+    lib = _write_with_source(tmp_path, path="smb://kodi:s3cret@nas/Movies/",
+                             label="kodi:s3cret@nas/Movies")
+    assert lib.label == "nas/Movies"
+
+
+def test_stored_label_chosen_by_the_user_is_kept(tmp_path):
+    lib = _write_with_source(tmp_path, path="smb://kodi:s3cret@nas/Movies/", label="Films")
+    assert lib.label == "Films"
