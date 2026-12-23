@@ -1,7 +1,7 @@
 MetaMender Changelog
 ====================
 
-v1.5.0 (unreleased)
+v1.5.0 (2026-12-23)
 -------------------
 Improvements:
   - A TV show's own fields count their content age from the newest
@@ -55,6 +55,10 @@ Improvements:
     instead of waiting out their weekly check, so art deleted in bulk
     (all of a show's episode thumbs, say) is mostly filled in one
     background scan instead of over a week. A folder the share did not answer for keeps the weekly check.
+  - The add-on's fanart (fanart.jpg) shows one episode before and after
+    MetaMender: the scraper's title, frame grab, first-week score and US
+    rating next to its real title, plot, official still, current score
+    and Dutch age rating (built by docs/art/promo.py).
 
 Bug Fixes:
   - A set named after its set information folder is now marked as a
