@@ -1,7 +1,7 @@
 MetaMender Changelog
 ====================
 
-v1.5.1 (unreleased)
+v1.5.1 (2026-12-23)
 -------------------
 Bug Fixes:
   - Share user names and passwords no longer reach Kodi's log or the
