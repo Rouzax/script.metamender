@@ -105,6 +105,32 @@ def test_display_path_drops_credentials():
     assert utils.display_path("/mnt/media/Series/") == "/mnt/media/Series/"
 
 
+_RAR = "rar://smb%3a%2f%2fkodi%3as3cret%40nas%2fMovies%2ffilm.rar/film.mkv"
+_MULTI = ("multipath://smb%3a%2f%2fkodi%3as3cret%40nas%2fA%2f/"
+          "nfs%3a%2f%2fnas%2fB%2f/smb%3a%2f%2fOTHER%40nas%2fC%2f/")
+# A path inside an archive inside a multipath source is encoded twice.
+_NESTED = "multipath://rar%3a%2f%2fsmb%253a%252f%252fkodi%253as3cret%2540nas%252fx.rar%2f/"
+
+
+def test_encoded_url_credentials_are_redacted():
+    line = utils._redact("file_path=" + _RAR + ", source=" + _MULTI + ", n=" + _NESTED)
+    assert "s3cret" not in line and "kodi" not in line and "OTHER" not in line
+    assert "rar://smb%3a%2f%2f***%40nas%2fMovies%2ffilm.rar/film.mkv" in line
+    assert "nfs%3a%2f%2fnas%2fB%2f" in line
+    assert "%252f%252f***%2540nas" in line
+
+
+def test_display_path_drops_encoded_credentials():
+    assert utils.display_path(_RAR) == "rar://smb%3a%2f%2fnas%2fMovies%2ffilm.rar/film.mkv"
+    shown = utils.display_path(_MULTI)
+    assert "s3cret" not in shown and "OTHER" not in shown
+    assert shown.startswith("multipath://smb%3a%2f%2fnas%2fA%2f/nfs%3a%2f%2fnas%2fB%2f/")
+    assert "s3cret" not in utils.display_path(_NESTED)
+    # An encoded @ in a file name after the host is not a credential.
+    plain = "rar://smb%3a%2f%2fnas%2fa%40b.rar/x.mkv"
+    assert utils.display_path(plain) == plain
+
+
 def test_scan_logs_kept_seven_days_max_thirty(log_dir):
     from datetime import datetime, timedelta
 

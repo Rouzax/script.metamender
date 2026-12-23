@@ -68,16 +68,29 @@ def _escape_control(match: re.Match[str]) -> str:
 # Credentials in a URL, as Kodi stores them in source paths
 # ("smb://user:password@nas/Series/").
 _URL_CREDENTIALS = re.compile(r"(//)[^/@\s]+@")
+# The same URL percent-encoded inside another one: a file in an archive
+# ("rar://smb%3a%2f%2fuser%3apassword%40nas%2f...") or a folder of a
+# multipath source, encoded once more (%25) for each level of nesting. The
+# user part ends at the last encoded @ before the next encoded /.
+_ENCODED_CREDENTIALS = re.compile(
+    r"((?:%(?:25)*2f){2})(?:(?!%(?:25)*2f)[^/\s])+(%(?:25)*40)", re.IGNORECASE)
 
 
 def _redact(text: str) -> str:
-    return _URL_CREDENTIALS.sub(r"\1***@", _SECRET_RE.sub(r"\1***", text))
+    text = _URL_CREDENTIALS.sub(r"\1***@", _SECRET_RE.sub(r"\1***", text))
+    return _ENCODED_CREDENTIALS.sub(r"\1***\2", text)
 
 
 def display_path(path: str) -> str:
     """A path as it may be shown or stored for display: without the
-    credentials a source URL can carry."""
-    return _URL_CREDENTIALS.sub(r"\1", path)
+    credentials a source URL can carry, plain or encoded."""
+    return _ENCODED_CREDENTIALS.sub(r"\1", _URL_CREDENTIALS.sub(r"\1", path))
+
+
+def display_label(label: str) -> str:
+    """A folder label without the credentials of a share root, which
+    labels built from "smb://user:password@nas/Movies/" held."""
+    return display_path("//" + label)[2:]
 
 
 def remove_suffix(text: str, suffix: str) -> str:

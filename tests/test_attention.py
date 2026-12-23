@@ -275,3 +275,12 @@ def test_opening_the_libraries_clears_the_conversion_notice():
     a.raise_problem(UNMATCHED, "2")
     a.libraries_opened()
     assert a.pending_window() == (Problem(UNMATCHED, "2"), [])
+
+
+def test_stored_new_library_notice_drops_credentials():
+    import json as _json
+    text = _json.dumps({"open": {NEW_LIBRARY: "kodi:s3cret@nas/Movies, Kids"},
+                        "shown": {NEW_LIBRARY: "kodi:s3cret@nas/Movies"}})
+    a = Attention.from_json(text)
+    assert "s3cret" not in a.to_json()
+    assert a.pending_window() == (Problem(NEW_LIBRARY, "nas/Movies, Kids"), [])
