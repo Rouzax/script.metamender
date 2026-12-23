@@ -1,6 +1,24 @@
 MetaMender Changelog
 ====================
 
+Unreleased
+----------
+Bug Fixes:
+  - An episode added the day after a show's first scan gets its TMDB
+    data at once. A show scraped with only a TheTVDB id lost its
+    recorded TMDB id in a library-update scan once the first scan had
+    written an IMDb id to Kodi, because its identity then differed from
+    its tracker row's. A row whose ids agree with Kodi's, with none
+    contradicting, now lends its ids too (showkeys._is_this_show).
+  - Keep this value on an episode whose file was just replaced is no
+    longer undone by the next scan. When the episode's record was still
+    under its old key, moving it replaced the lock saved under the new
+    one; the move now keeps what was saved there
+    (TrackerDB.adopt_episode_key, _lay_over_keep).
+  - The new-library notice shows a source name with an @ in full, such
+    as "Movies@NAS". Only a "user:password@" prefix is removed from a
+    saved notice (attention._without_credentials).
+
 v1.5.1 (2026-12-23)
 -------------------
 Bug Fixes:

@@ -61,6 +61,16 @@ FAILING_MIN_SECONDS = 24 * 3600
 _STATE_KEY = "attention"
 
 
+def _without_credentials(label: str) -> str:
+    """A library name from a saved new-library notice, without the
+    "user:password@" of a share root that earlier versions put in it. The
+    notice holds no path to check against, so an @ alone is taken as part of
+    the name the user gave ("Movies@NAS")."""
+    if ":" in label.partition("@")[0]:
+        return display_label(label)
+    return display_path(label)
+
+
 @dataclass
 class Problem:
     kind: str
@@ -101,12 +111,10 @@ class Attention:
             offline = {str(k): float(v) for k, v in data.get("offline", {}).items()}
         except (ValueError, TypeError, AttributeError):
             return record
-        # A new-library notice saved by an earlier version can name a share
-        # root with its credentials.
         for stored in (open_, shown):
             if NEW_LIBRARY in stored:
                 stored[NEW_LIBRARY] = ", ".join(
-                    display_label(f) for f in _folders(stored[NEW_LIBRARY]))
+                    _without_credentials(f) for f in _folders(stored[NEW_LIBRARY]))
         record._open, record._shown = open_, shown
         record._streak_count, record._streak_first = count, first
         record._offline = offline
