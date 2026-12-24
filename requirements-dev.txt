@@ -16,7 +16,7 @@
 pytest==9.2.0; python_version >= "3.11"
 pytest==8.4.2; python_version < "3.11"
 pytest-cov==7.1.0; python_version >= "3.11"
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
 Pillow==13.0.0; python_version >= "3.11"
 Pillow==11.3.0; python_version < "3.11"
 requests==2.34.2; python_version >= "3.11"
