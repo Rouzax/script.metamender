@@ -47,7 +47,7 @@ from resources.lib.service.artfetch import (
     Candidates,
     SiteAnswer,
 )
-from resources.lib.ui.field_labels import FIELD_LABELS
+from resources.lib.ui.field_labels import FIELD_LABELS, rating_text
 
 # Messages shown instead of the window.
 MESSAGE_FETCH_FAILED = 32802
@@ -162,7 +162,7 @@ def _tmdb_serves(field: str, media_type: str) -> bool:
 
 def _score(poster: Poster, lang: Callable[[int], str]) -> str:
     if poster.provider == "tmdb":
-        return lang(_VOTES).format("{:.1f}".format(float(poster.score[0])), int(poster.score[1]))
+        return lang(_VOTES).format(rating_text(poster.score[0]), int(poster.score[1]))
     return lang(_LIKES).format(int(poster.score[0]))
 
 
