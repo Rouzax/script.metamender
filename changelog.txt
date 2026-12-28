@@ -18,6 +18,12 @@ Bug Fixes:
   - The new-library notice shows a source name with an @ in full, such
     as "Movies@NAS". Only a "user:password@" prefix is removed from a
     saved notice (attention._without_credentials).
+  - Details shows a rating with one decimal, "7.4 (32893 votes)",
+    instead of Kodi's 32-bit float read back in full
+    ("7.400000095367432"). Only the display changes: MetaMender writes
+    ratings rounded to two decimals, and Kodi keeps them as a 32-bit
+    float either way (field_labels.rating_text, also used by the Choose
+    image picker).
 
 v1.5.1 (2026-12-23)
 -------------------

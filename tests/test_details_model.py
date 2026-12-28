@@ -215,6 +215,13 @@ def test_ratings_never_offer_restore():
     assert dict(rating.lines)["From"] == "IMDb"
 
 
+@pytest.mark.parametrize("votes, text", [(32893, "7.4 (32893 votes)"), (0, "7.4")])
+def test_a_rating_shows_one_decimal(votes, text):
+    """Kodi hands back its float32 rating, 7.4 read as 7.400000095367432."""
+    rows = _rows(item={"rating": 7.400000095367432, "votes": votes})
+    assert dict(_by_key(rows)["rating"].lines)[""] == text
+
+
 def test_ids_lines_for_a_number_match():
     ids = _rows()[0]
     assert ids.title == "Ids"

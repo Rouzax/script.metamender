@@ -79,7 +79,7 @@ from resources.lib.service.details import (
     ENTRY_UNDECIDED,
     can_restore,
 )
-from resources.lib.ui.field_labels import FIELD_LABELS
+from resources.lib.ui.field_labels import FIELD_LABELS, rating_text
 from resources.lib.utils import is_empty, lang, remove_suffix
 
 GROUP_UPDATED = "updated"
@@ -261,7 +261,8 @@ def _value_text(field: str, item: dict[str, Any]) -> str:
         if is_empty(value):
             return lang(32574)
         votes = item.get("votes")
-        return lang(32573).format(value, votes) if votes else str(value)
+        text = rating_text(value)
+        return lang(32573).format(text, votes) if votes else text
     if is_empty(value):
         return lang(32574)
     if field == "runtime":
